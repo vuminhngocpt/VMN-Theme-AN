@@ -40,7 +40,7 @@ VMN-Launchenr/
 └── settings.gradle.kts
 ```
 
-## Hướng dẫn đưa lên GitHub & Build APK
+## Hướng dẫn Build APK
 1. Giải nén tệp `VMN-Launchenr-Android-Kotlin.zip`.
 2. Mở **Android Studio** (khuyến nghị bản Ladybug / Meerkat trở lên) và chọn **Open** trỏ tới thư mục `VMN-Launchenr`.
 3. Chờ Gradle đồng bộ (Sync) và nhấn **Run** để cài lên thiết bị thật hoặc máy ảo.
