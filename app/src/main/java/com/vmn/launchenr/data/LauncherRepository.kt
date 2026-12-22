@@ -2,9 +2,68 @@ package com.vmn.launchenr.data
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.drawable.Drawable
+import android.os.Build
+import android.util.LruCache
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import com.vmn.launchenr.model.*
 import org.json.JSONArray
 import org.json.JSONObject
+
+object AppIconCache {
+    private val cache = object : LruCache<String, ImageBitmap>(180) {}
+
+    fun getIcon(context: Context, packageName: String?): ImageBitmap? {
+        if (packageName.isNullOrBlank()) return null
+        cache.get(packageName)?.let { return it }
+
+        val pm = context.packageManager
+        val drawable: Drawable = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                val appInfo = pm.getApplicationInfo(packageName, PackageManager.ApplicationInfoFlags.of(0))
+                pm.getApplicationIcon(appInfo)
+            } else {
+                @Suppress("DEPRECATION")
+                pm.getApplicationIcon(packageName)
+            }
+        }.getOrElse {
+            runCatching {
+                val intent = Intent(Intent.ACTION_MAIN)
+                    .addCategory(Intent.CATEGORY_LAUNCHER)
+                    .setPackage(packageName)
+                val resolveInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    pm.resolveActivity(intent, PackageManager.ResolveInfoFlags.of(0))
+                } else {
+                    @Suppress("DEPRECATION")
+                    pm.resolveActivity(intent, 0)
+                }
+                resolveInfo?.loadIcon(pm)
+            }.getOrNull()
+        } ?: return null
+
+        val bitmap = drawableToBitmap(drawable).asImageBitmap()
+        cache.put(packageName, bitmap)
+        return bitmap
+    }
+
+    fun clear() {
+        cache.evictAll()
+    }
+
+    private fun drawableToBitmap(drawable: Drawable): Bitmap {
+        val width = drawable.intrinsicWidth.takeIf { it > 0 } ?: 144
+        val height = drawable.intrinsicHeight.takeIf { it > 0 } ?: 144
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        drawable.setBounds(0, 0, canvas.width, canvas.height)
+        drawable.draw(canvas)
+        return bitmap
+    }
+}
 
 class LauncherRepository(private val context: Context) {
 
@@ -14,7 +73,10 @@ class LauncherRepository(private val context: Context) {
     fun loadState(): LauncherState {
         val raw = sp.getString(keyState, null)
         if (!raw.isNullOrBlank()) {
-            return runCatching { parseState(raw) }.getOrElse { buildDefaultState() }
+            val loaded = runCatching { parseState(raw) }.getOrNull()
+            if (loaded != null && loaded.apps.isNotEmpty()) {
+                return syncWithInstalledPackages(loaded)
+            }
         }
         return buildDefaultState()
     }
@@ -26,15 +88,86 @@ class LauncherRepository(private val context: Context) {
     }
 
     fun resetToDefault(): LauncherState {
+        AppIconCache.clear()
         val fresh = buildDefaultState()
         saveState(fresh)
         return fresh
     }
 
-    private fun queryInstalledApps(): List<AppItem> {
+    private fun syncWithInstalledPackages(state: LauncherState): LauncherState {
+        val installed = queryInstalledApps()
+        if (installed.isEmpty()) return state
+
+        val installedByPkg = installed.associateBy { it.packageName }
+        val mergedApps = state.apps.toMutableMap()
+
+        // Cập nhật label/accent nếu ứng dụng đã cài có thay đổi
+        mergedApps.keys.toList().forEach { key ->
+            val current = mergedApps[key] ?: return@forEach
+            val pkg = current.packageName ?: return@forEach
+            val freshApp = installedByPkg[pkg]
+            if (freshApp != null) {
+                mergedApps[key] = current.copy(label = freshApp.label)
+            }
+        }
+
+        val existingPackages = mergedApps.values.mapNotNull { it.packageName }.toSet()
+        val newPlacements = state.placements.toMutableList()
+        var pageCount = maxOf(1, state.pageCount)
+        var addedCount = 0
+
+        installed.forEach { app ->
+            val pkg = app.packageName ?: return@forEach
+            if (pkg !in existingPackages) {
+                mergedApps[app.id] = app
+                val pageIdx = pageCount - 1
+                val slot = addedCount % 12
+                val col = slot % 4
+                val row = slot / 4
+                newPlacements.add(
+                    PlacedItem(
+                        itemId = app.id,
+                        isFolder = false,
+                        pageIndex = pageIdx,
+                        normX = (0.06f + col * 0.235f).coerceIn(0.02f, 0.80f),
+                        normY = (0.05f + row * 0.22f).coerceIn(0.02f, 0.82f)
+                    )
+                )
+                addedCount++
+                if (addedCount % 12 == 0) pageCount++
+            }
+        }
+
+        val dock = if (state.dockAppIds.isEmpty()) {
+            mergedApps.values.filter { it.packageName != null }.take(4).map { it.id }
+        } else {
+            state.dockAppIds.filter { mergedApps.containsKey(it) }.take(4)
+        }
+
+        val updated = state.copy(
+            apps = mergedApps,
+            placements = newPlacements,
+            dockAppIds = dock,
+            pageCount = pageCount
+        )
+        if (addedCount > 0 || dock != state.dockAppIds) {
+            saveState(updated)
+        }
+        return updated
+    }
+
+    fun queryInstalledApps(): List<AppItem> {
         val pm = context.packageManager
         val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-        val resolved = runCatching { pm.queryIntentActivities(intent, 0) }.getOrDefault(emptyList())
+        val resolved = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.queryIntentActivities(intent, PackageManager.ResolveInfoFlags.of(0))
+            } else {
+                @Suppress("DEPRECATION")
+                pm.queryIntentActivities(intent, 0)
+            }
+        }.getOrDefault(emptyList())
+
         val palette = listOf(0xFF0A84FF, 0xFF30D158, 0xFFFF9F0A, 0xFFBF5AF2, 0xFFFF375F, 0xFF64D2FF)
 
         return resolved
@@ -42,10 +175,11 @@ class LauncherRepository(private val context: Context) {
             .distinctBy { it.activityInfo.packageName }
             .sortedBy { it.loadLabel(pm).toString().lowercase() }
             .mapIndexed { idx, info ->
+                val pkg = info.activityInfo.packageName
                 AppItem(
-                    id = "pkg_${info.activityInfo.packageName}",
+                    id = "pkg_$pkg",
                     label = info.loadLabel(pm).toString(),
-                    packageName = info.activityInfo.packageName,
+                    packageName = pkg,
                     accentColor = palette[idx % palette.size]
                 )
             }
@@ -134,7 +268,7 @@ class LauncherRepository(private val context: Context) {
                 put("label", app.label)
                 put("packageName", app.packageName ?: "")
                 put("badge", app.badge ?: "")
-                put("accentColor", app.accentColor)
+                put("accentColor", app.accentColor.toString())
                 put("isCustom", app.isCustom)
             })
         }
@@ -183,12 +317,18 @@ class LauncherRepository(private val context: Context) {
         val appsArr = root.optJSONArray("apps") ?: JSONArray()
         for (i in 0 until appsArr.length()) {
             val o = appsArr.getJSONObject(i)
+            val rawColor = o.opt("accentColor")
+            val parsedColor = when (rawColor) {
+                is Number -> rawColor.toLong()
+                is String -> rawColor.toLongOrNull() ?: 0xFF3B82F6L
+                else -> 0xFF3B82F6L
+            }
             val app = AppItem(
                 id = o.getString("id"),
                 label = o.getString("label"),
                 packageName = o.optString("packageName", "").ifBlank { null },
                 badge = o.optString("badge", "").ifBlank { null },
-                accentColor = o.optLong("accentColor", 0xFF3B82F6),
+                accentColor = parsedColor,
                 isCustom = o.optBoolean("isCustom", false)
             )
             apps[app.id] = app
