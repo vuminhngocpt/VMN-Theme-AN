@@ -3,6 +3,7 @@ package com.vmn.launchenr.ui
 import android.content.Intent
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -24,8 +25,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -34,6 +37,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import com.vmn.launchenr.data.AppIconCache
 import com.vmn.launchenr.model.*
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -101,6 +105,16 @@ fun LauncherScreen(
         animationSpec = infiniteRepeatable(tween(140, easing = FastOutSlowInEasing), RepeatMode.Reverse),
         label = "jiggle"
     )
+
+    fun launchApp(app: AppItem) {
+        val pkg = app.packageName ?: return
+        val launch = runCatching { context.packageManager.getLaunchIntentForPackage(pkg) }.getOrNull()
+            ?: Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(pkg)
+        runCatching {
+            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(launch)
+        }
+    }
 
     Box(modifier = Modifier.fillMaxSize()) {
         // 1. Borderless Liquid Glass Wallpaper + Drifting Clouds
@@ -209,11 +223,14 @@ fun LauncherScreen(
                     val pageItems = state.placements.filter { it.pageIndex == pageIndex }
 
                     pageItems.forEach { placed ->
-                        var dragX by remember(placed.itemId, placed.normX) { mutableFloatStateOf(0f) }
-                        var dragY by remember(placed.itemId, placed.normY) { mutableFloatStateOf(0f) }
+                        var dragOffset by remember(placed.itemId, placed.normX, placed.normY) {
+                            mutableStateOf(Offset.Zero)
+                        }
 
-                        val pxX = (placed.normX * canvasW + dragX).coerceIn(0f, maxOf(0f, canvasW - 180f))
-                        val pxY = (placed.normY * canvasH + dragY).coerceIn(0f, maxOf(0f, canvasH - 220f))
+                        val maxX = maxOf(0f, canvasW - 96f)
+                        val maxY = maxOf(0f, canvasH - 110f)
+                        val pxX = (placed.normX * canvasW + dragOffset.x).coerceIn(0f, maxX)
+                        val pxY = (placed.normY * canvasH + dragOffset.y).coerceIn(0f, maxY)
 
                         Box(
                             modifier = Modifier
@@ -221,7 +238,7 @@ fun LauncherScreen(
                                 .graphicsLayer {
                                     rotationZ = if (isEditMode) jiggle else 0f
                                 }
-                                .pointerInput(placed.itemId, isEditMode) {
+                                .pointerInput(placed.itemId, isEditMode, canvasW, canvasH) {
                                     detectDragGestures(
                                         onDragEnd = {
                                             val newNormX = (pxX / maxOf(1f, canvasW)).coerceIn(0.02f, 0.80f)
@@ -231,14 +248,15 @@ fun LauncherScreen(
                                                     it.copy(normX = newNormX, normY = newNormY)
                                                 } else it
                                             }
-                                            dragX = 0f
-                                            dragY = 0f
+                                            dragOffset = Offset.Zero
                                             onStateChange(state.copy(placements = updated))
+                                        },
+                                        onDragCancel = {
+                                            dragOffset = Offset.Zero
                                         },
                                         onDrag = { change, amount ->
                                             change.consume()
-                                            dragX += amount.x
-                                            dragY += amount.y
+                                            dragOffset += amount
                                         }
                                     )
                                 }
@@ -270,10 +288,7 @@ fun LauncherScreen(
                                         },
                                         onClick = {
                                             if (isEditMode) return@AppIconTile
-                                            app.packageName?.let { pkg ->
-                                                val launch = context.packageManager.getLaunchIntentForPackage(pkg)
-                                                if (launch != null) context.startActivity(launch)
-                                            }
+                                            launchApp(app)
                                         },
                                         onLongClick = { isEditMode = true }
                                     )
@@ -336,10 +351,7 @@ fun LauncherScreen(
                             },
                             onClick = {
                                 if (isEditMode) return@AppIconTile
-                                app.packageName?.let { pkg ->
-                                    val launch = context.packageManager.getLaunchIntentForPackage(pkg)
-                                    if (launch != null) context.startActivity(launch)
-                                }
+                                launchApp(app)
                             },
                             onLongClick = { isEditMode = true }
                         )
@@ -401,7 +413,10 @@ fun LauncherScreen(
                                         textColor = Color.White,
                                         isEditMode = false,
                                         onRemove = {},
-                                        onClick = {},
+                                        onClick = {
+                                            openFolderId = null
+                                            launchApp(app)
+                                        },
                                         onLongClick = {}
                                     )
                                     TextButton(onClick = {
@@ -494,6 +509,11 @@ private fun AppIconTile(
     onClick: () -> Unit,
     onLongClick: () -> Unit
 ) {
+    val context = LocalContext.current
+    val iconBitmap: ImageBitmap? = remember(app.packageName) {
+        AppIconCache.getIcon(context, app.packageName)
+    }
+
     Column(
         modifier = Modifier
             .width(72.dp)
@@ -508,15 +528,24 @@ private fun AppIconTile(
                     .size(58.dp)
                     .align(Alignment.Center)
                     .clip(RoundedCornerShape(16.dp))
-                    .background(Color(app.accentColor)),
+                    .background(if (iconBitmap != null) Color.Transparent else Color(app.accentColor)),
                 contentAlignment = Alignment.Center
             ) {
-                Text(
-                    text = app.label.take(1).uppercase(),
-                    color = Color.White,
-                    fontSize = 24.sp,
-                    fontWeight = FontWeight.Bold
-                )
+                if (iconBitmap != null) {
+                    Image(
+                        bitmap = iconBitmap,
+                        contentDescription = app.label,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    Text(
+                        text = app.label.take(1).uppercase(),
+                        color = Color.White,
+                        fontSize = 24.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
             }
             if (isEditMode) {
                 Box(
@@ -562,6 +591,8 @@ private fun FolderTile(
     textColor: Color,
     onClick: () -> Unit
 ) {
+    val context = LocalContext.current
+
     Column(
         modifier = Modifier
             .width(72.dp)
@@ -580,13 +611,26 @@ private fun FolderTile(
                 folder.appIds.take(4).chunked(2).forEach { pair ->
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         pair.forEach { aId ->
-                            val c = apps[aId]?.accentColor ?: 0xFF888888
+                            val app = apps[aId]
+                            val bmp = remember(app?.packageName) {
+                                AppIconCache.getIcon(context, app?.packageName)
+                            }
                             Box(
                                 modifier = Modifier
                                     .size(20.dp)
                                     .clip(RoundedCornerShape(6.dp))
-                                    .background(Color(c))
-                            )
+                                    .background(Color(app?.accentColor ?: 0xFF888888)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (bmp != null) {
+                                    Image(
+                                        bitmap = bmp,
+                                        contentDescription = null,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                }
+                            }
                         }
                     }
                 }
