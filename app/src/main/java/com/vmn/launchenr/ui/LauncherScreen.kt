@@ -1,0 +1,598 @@
+package com.vmn.launchenr.ui
+
+import android.content.Intent
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import com.vmn.launchenr.model.*
+import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
+
+@Composable
+fun LauncherScreen(
+    state: LauncherState,
+    onStateChange: (LauncherState) -> Unit,
+    onResetDefault: () -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    var isEditMode by remember { mutableStateOf(false) }
+    var showSettings by remember { mutableStateOf(false) }
+    var showAddApp by remember { mutableStateOf(false) }
+    var openFolderId by remember { mutableStateOf<String?>(null) }
+
+    val pagerState = rememberPagerState(pageCount = { maxOf(1, state.pageCount) })
+
+    // Live FPS Counter (only active when enabled in Settings)
+    var currentFps by remember { mutableIntStateOf(0) }
+    LaunchedEffect(state.prefs.showFps) {
+        if (!state.prefs.showFps) return@LaunchedEffect
+        var frames = 0
+        var lastTime = System.nanoTime()
+        while (true) {
+            withFrameNanos { now ->
+                frames++
+                val diff = now - lastTime
+                if (diff >= 1_000_000_000L) {
+                    currentFps = ((frames * 1_000_000_000L) / diff).toInt()
+                    frames = 0
+                    lastTime = now
+                }
+            }
+        }
+    }
+
+    val activePreset = DEFAULT_WALLPAPER_PRESETS.find { it.id == state.prefs.wallpaperPresetId }
+        ?: DEFAULT_WALLPAPER_PRESETS.first()
+
+    val isLight = state.prefs.themeMode == ThemeMode.LIGHT
+    val textColor = if (isLight) Color(0xFF111827) else Color(0xFFF5F7FA)
+
+    // Drifting cloud animation on GPU
+    val infiniteTransition = rememberInfiniteTransition(label = "clouds")
+    val cloudDrift1 by infiniteTransition.animateFloat(
+        initialValue = -0.15f,
+        targetValue = 1.15f,
+        animationSpec = infiniteRepeatable(tween(42000, easing = LinearEasing), RepeatMode.Restart),
+        label = "c1"
+    )
+    val cloudDrift2 by infiniteTransition.animateFloat(
+        initialValue = 1.1f,
+        targetValue = -0.2f,
+        animationSpec = infiniteRepeatable(tween(55000, easing = LinearEasing), RepeatMode.Restart),
+        label = "c2"
+    )
+
+    // Jiggle animation in Edit Mode
+    val jiggle by infiniteTransition.animateFloat(
+        initialValue = -1.6f,
+        targetValue = 1.6f,
+        animationSpec = infiniteRepeatable(tween(140, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        label = "jiggle"
+    )
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        // 1. Borderless Liquid Glass Wallpaper + Drifting Clouds
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .blur(state.prefs.wallpaperBlurDp.dp)
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            Color(activePreset.startColor),
+                            Color(activePreset.midColor),
+                            Color(activePreset.endColor)
+                        )
+                    )
+                )
+        ) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val cloudColor = if (isLight) Color.White.copy(alpha = 0.25f) else Color.White.copy(alpha = 0.055f)
+                drawCircle(
+                    color = cloudColor,
+                    radius = size.minDimension * 0.45f,
+                    center = Offset(size.width * cloudDrift1, size.height * 0.22f)
+                )
+                drawCircle(
+                    color = cloudColor,
+                    radius = size.minDimension * 0.38f,
+                    center = Offset(size.width * cloudDrift2, size.height * 0.62f)
+                )
+            }
+        }
+
+        // 2. Main Foreground Layout (No clock widget, full-bleed)
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .windowInsetsPadding(WindowInsets.systemBars)
+                .pointerInput(Unit) {
+                    detectTapGestures(
+                        onLongPress = { isEditMode = true },
+                        onTap = { if (isEditMode) isEditMode = false }
+                    )
+                }
+        ) {
+            // Top Edit Mode Toolbar (only visible during Edit Mode)
+            if (isEditMode) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    GlassPillButton("Cài đặt", Icons.Rounded.Settings) { showSettings = true }
+                    GlassPillButton("+ Trang", null) {
+                        val nextCount = state.pageCount + 1
+                        onStateChange(state.copy(pageCount = nextCount))
+                        scope.launch { pagerState.animateScrollToPage(nextCount - 1) }
+                    }
+                    if (state.pageCount > 1) {
+                        GlassPillButton("Xoá trang", null) {
+                            val delIdx = pagerState.currentPage
+                            val targetIdx = if (delIdx > 0) delIdx - 1 else 0
+                            val updatedPlacements = state.placements.map { p ->
+                                when {
+                                    p.pageIndex == delIdx -> p.copy(pageIndex = targetIdx)
+                                    p.pageIndex > delIdx -> p.copy(pageIndex = p.pageIndex - 1)
+                                    else -> p
+                                }
+                            }
+                            onStateChange(
+                                state.copy(
+                                    pageCount = maxOf(1, state.pageCount - 1),
+                                    placements = updatedPlacements
+                                )
+                            )
+                        }
+                    }
+                    Spacer(Modifier.weight(1f))
+                    Button(
+                        onClick = { isEditMode = false },
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                        shape = RoundedCornerShape(20.dp)
+                    ) {
+                        Text("Xong", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            } else {
+                Spacer(modifier = Modifier.height(12.dp))
+            }
+
+            // 3. Horizontal Pager with Free-Form (x, y) Coordinate Canvas
+            HorizontalPager(
+                state = pagerState,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+            ) { pageIndex ->
+                BoxWithConstraints(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 8.dp)
+                ) {
+                    val canvasW = constraints.maxWidth.toFloat()
+                    val canvasH = constraints.maxHeight.toFloat()
+                    val pageItems = state.placements.filter { it.pageIndex == pageIndex }
+
+                    pageItems.forEach { placed ->
+                        var dragX by remember(placed.itemId, placed.normX) { mutableFloatStateOf(0f) }
+                        var dragY by remember(placed.itemId, placed.normY) { mutableFloatStateOf(0f) }
+
+                        val pxX = (placed.normX * canvasW + dragX).coerceIn(0f, maxOf(0f, canvasW - 180f))
+                        val pxY = (placed.normY * canvasH + dragY).coerceIn(0f, maxOf(0f, canvasH - 220f))
+
+                        Box(
+                            modifier = Modifier
+                                .offset { IntOffset(pxX.roundToInt(), pxY.roundToInt()) }
+                                .graphicsLayer {
+                                    rotationZ = if (isEditMode) jiggle else 0f
+                                }
+                                .pointerInput(placed.itemId, isEditMode) {
+                                    detectDragGestures(
+                                        onDragEnd = {
+                                            val newNormX = (pxX / maxOf(1f, canvasW)).coerceIn(0.02f, 0.80f)
+                                            val newNormY = (pxY / maxOf(1f, canvasH)).coerceIn(0.02f, 0.82f)
+                                            val updated = state.placements.map {
+                                                if (it.itemId == placed.itemId) {
+                                                    it.copy(normX = newNormX, normY = newNormY)
+                                                } else it
+                                            }
+                                            dragX = 0f
+                                            dragY = 0f
+                                            onStateChange(state.copy(placements = updated))
+                                        },
+                                        onDrag = { change, amount ->
+                                            change.consume()
+                                            dragX += amount.x
+                                            dragY += amount.y
+                                        }
+                                    )
+                                }
+                        ) {
+                            if (placed.isFolder) {
+                                val folder = state.folders[placed.itemId]
+                                if (folder != null) {
+                                    FolderTile(
+                                        folder = folder,
+                                        apps = state.apps,
+                                        textColor = textColor,
+                                        onClick = { openFolderId = folder.id }
+                                    )
+                                }
+                            } else {
+                                val app = state.apps[placed.itemId]
+                                if (app != null) {
+                                    AppIconTile(
+                                        app = app,
+                                        textColor = textColor,
+                                        isEditMode = isEditMode,
+                                        onRemove = {
+                                            onStateChange(
+                                                state.copy(
+                                                    placements = state.placements.filterNot { it.itemId == app.id },
+                                                    removedAppIds = (state.removedAppIds + app.id).distinct()
+                                                )
+                                            )
+                                        },
+                                        onClick = {
+                                            if (isEditMode) return@AppIconTile
+                                            app.packageName?.let { pkg ->
+                                                val launch = context.packageManager.getLaunchIntentForPackage(pkg)
+                                                if (launch != null) context.startActivity(launch)
+                                            }
+                                        },
+                                        onLongClick = { isEditMode = true }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 4. Page Indicator Dots
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 8.dp),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                repeat(maxOf(1, state.pageCount)) { idx ->
+                    val active = idx == pagerState.currentPage
+                    Box(
+                        modifier = Modifier
+                            .padding(horizontal = 4.dp)
+                            .height(6.dp)
+                            .width(if (active) 18.dp else 6.dp)
+                            .clip(CircleShape)
+                            .background(if (active) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.35f))
+                            .clickable { scope.launch { pagerState.animateScrollToPage(idx) } }
+                    )
+                }
+            }
+
+            // 5. Editable 4-Icon Floating Liquid Glass Dock
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 10.dp)
+                    .clip(RoundedCornerShape(30.dp))
+                    .background(Color.White.copy(alpha = if (isLight) 0.45f else 0.14f))
+                    .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(30.dp))
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                state.dockAppIds.take(4).forEach { appId ->
+                    val app = state.apps[appId] ?: return@forEach
+                    Box(
+                        modifier = Modifier.graphicsLayer {
+                            rotationZ = if (isEditMode) jiggle else 0f
+                        }
+                    ) {
+                        AppIconTile(
+                            app = app,
+                            textColor = textColor,
+                            isEditMode = isEditMode,
+                            onRemove = {
+                                onStateChange(
+                                    state.copy(dockAppIds = state.dockAppIds.filterNot { it == app.id })
+                                )
+                            },
+                            onClick = {
+                                if (isEditMode) return@AppIconTile
+                                app.packageName?.let { pkg ->
+                                    val launch = context.packageManager.getLaunchIntentForPackage(pkg)
+                                    if (launch != null) context.startActivity(launch)
+                                }
+                            },
+                            onLongClick = { isEditMode = true }
+                        )
+                    }
+                }
+                if (isEditMode && state.dockAppIds.size < 4) {
+                    Box(
+                        modifier = Modifier
+                            .size(58.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .border(1.5.dp, Color.White.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
+                            .clickable { showAddApp = true },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Rounded.Add, contentDescription = "Thêm vào Dock", tint = textColor)
+                    }
+                }
+            }
+        }
+
+        // Optional live FPS badge
+        if (state.prefs.showFps) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .windowInsetsPadding(WindowInsets.statusBars)
+                    .padding(12.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color.Black.copy(alpha = 0.55f))
+                    .padding(horizontal = 8.dp, vertical = 4.dp)
+            ) {
+                Text("$currentFps FPS", color = Color(0xFF4ADE80), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+
+    // Folder Modal
+    openFolderId?.let { fId ->
+        val folder = state.folders[fId]
+        if (folder != null) {
+            Dialog(onDismissRequest = { openFolderId = null }) {
+                Column(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(28.dp))
+                        .background(Color(0xE6181C26))
+                        .border(1.dp, Color.White.copy(alpha = 0.2f), RoundedCornerShape(28.dp))
+                        .padding(20.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(folder.name, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.height(14.dp))
+                    folder.appIds.chunked(3).forEach { rowIds ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            rowIds.forEach { aId ->
+                                val app = state.apps[aId] ?: return@forEach
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    AppIconTile(
+                                        app = app,
+                                        textColor = Color.White,
+                                        isEditMode = false,
+                                        onRemove = {},
+                                        onClick = {},
+                                        onLongClick = {}
+                                    )
+                                    TextButton(onClick = {
+                                        val remaining = folder.appIds.filterNot { it == aId }
+                                        val newFolders = state.folders.toMutableMap()
+                                        var newPlacements = state.placements.toMutableList()
+                                        if (remaining.size <= 1) {
+                                            newFolders.remove(fId)
+                                            newPlacements = newPlacements.filterNot { it.itemId == fId }.toMutableList()
+                                            remaining.firstOrNull()?.let { lastId ->
+                                                newPlacements.add(PlacedItem(lastId, false, pagerState.currentPage, 0.2f, 0.2f))
+                                            }
+                                            openFolderId = null
+                                        } else {
+                                            newFolders[fId] = folder.copy(appIds = remaining)
+                                        }
+                                        newPlacements.add(PlacedItem(aId, false, pagerState.currentPage, 0.35f, 0.35f))
+                                        onStateChange(state.copy(folders = newFolders, placements = newPlacements))
+                                    }) {
+                                        Text("↗ Ra ngoài", fontSize = 11.sp)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showSettings) {
+        SettingsSheet(
+            state = state,
+            onDismiss = { showSettings = false },
+            onUpdatePrefs = { prefs -> onStateChange(state.copy(prefs = prefs)) },
+            onAddPage = { onStateChange(state.copy(pageCount = state.pageCount + 1)) },
+            onResetDefault = {
+                onResetDefault()
+                showSettings = false
+            }
+        )
+    }
+
+    if (showAddApp) {
+        AddAppSheet(
+            state = state,
+            currentPage = pagerState.currentPage,
+            onDismiss = { showAddApp = false },
+            onRestoreApp = { appId ->
+                onStateChange(
+                    state.copy(
+                        removedAppIds = state.removedAppIds.filterNot { it == appId },
+                        placements = state.placements + PlacedItem(appId, false, pagerState.currentPage, 0.1f, 0.1f)
+                    )
+                )
+            }
+        )
+    }
+}
+
+@Composable
+private fun GlassPillButton(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector?,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(20.dp))
+            .background(Color.White.copy(alpha = 0.16f))
+            .border(1.dp, Color.White.copy(alpha = 0.24f), RoundedCornerShape(20.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 11.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        if (icon != null) {
+            Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(15.dp))
+        }
+        Text(label, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+    }
+}
+
+@Composable
+private fun AppIconTile(
+    app: AppItem,
+    textColor: Color,
+    isEditMode: Boolean,
+    onRemove: () -> Unit,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .width(72.dp)
+            .pointerInput(app.id) {
+                detectTapGestures(onTap = { onClick() }, onLongPress = { onLongClick() })
+            },
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Box(modifier = Modifier.size(62.dp)) {
+            Box(
+                modifier = Modifier
+                    .size(58.dp)
+                    .align(Alignment.Center)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(Color(app.accentColor)),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = app.label.take(1).uppercase(),
+                    color = Color.White,
+                    fontSize = 24.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+            if (isEditMode) {
+                Box(
+                    modifier = Modifier
+                        .size(20.dp)
+                        .align(Alignment.TopStart)
+                        .clip(CircleShape)
+                        .background(Color(0xFFFF3B30))
+                        .clickable(onClick = onRemove),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Rounded.Close, contentDescription = "Gỡ", tint = Color.White, modifier = Modifier.size(13.dp))
+                }
+            }
+            if (!app.badge.isNullOrBlank()) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color(0xFFFF3B30))
+                        .padding(horizontal = 5.dp, vertical = 1.dp)
+                ) {
+                    Text(app.badge, color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = app.label,
+            color = textColor,
+            fontSize = 11.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center
+        )
+    }
+}
+
+@Composable
+private fun FolderTile(
+    folder: FolderItem,
+    apps: Map<String, AppItem>,
+    textColor: Color,
+    onClick: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .width(72.dp)
+            .clickable(onClick = onClick),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Box(
+            modifier = Modifier
+                .size(58.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .background(Color.White.copy(alpha = 0.22f))
+                .border(1.dp, Color.White.copy(alpha = 0.28f), RoundedCornerShape(16.dp))
+                .padding(6.dp)
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                folder.appIds.take(4).chunked(2).forEach { pair ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        pair.forEach { aId ->
+                            val c = apps[aId]?.accentColor ?: 0xFF888888
+                            Box(
+                                modifier = Modifier
+                                    .size(20.dp)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(Color(c))
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(4.dp))
+        Text(folder.name, color = textColor, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
