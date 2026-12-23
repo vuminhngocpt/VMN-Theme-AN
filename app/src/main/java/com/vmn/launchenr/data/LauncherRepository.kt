@@ -96,7 +96,18 @@ class LauncherRepository(private val context: Context) {
     }
 
     private fun sanitizeState(state: LauncherState): LauncherState {
-        val validFolders = state.folders.filterValues { it.appIds.isNotEmpty() }
+        val validFolders = state.folders
+            .filterKeys { it.isNotBlank() }
+            .filterValues { folder ->
+                folder.appIds.isNotEmpty()
+            }
+            .mapValues { (_, folder) ->
+                folder.copy(
+                    appIds = folder.appIds.distinct().filter { state.apps.containsKey(it) }
+                )
+            }
+            .filterValues { it.appIds.isNotEmpty() }
+
         val cleanDock = state.dockAppIds
             .distinct()
             .filter { state.apps.containsKey(it) }
@@ -120,7 +131,7 @@ class LauncherRepository(private val context: Context) {
             folders = validFolders,
             dockAppIds = cleanDock,
             placements = cleanPlacements,
-            removedAppIds = state.removedAppIds.distinct(),
+            removedAppIds = state.removedAppIds.distinct().filter { state.apps.containsKey(it) },
             pageCount = maxOf(1, state.pageCount)
         )
     }
@@ -130,22 +141,39 @@ class LauncherRepository(private val context: Context) {
         if (installed.isEmpty()) return sanitizeState(state)
 
         val installedByPkg = installed.associateBy { it.packageName }
+        val installedPkgSet = installedByPkg.keys.filterNotNull().toSet()
         val mergedApps = state.apps.toMutableMap()
 
-        // Cập nhật label cho ứng dụng đã cài có thay đổi
+        // Cập nhật label cho app còn cài; loại bỏ app hệ thống/user đã gỡ cài đặt (giữ app custom)
         mergedApps.keys.toList().forEach { key ->
             val current = mergedApps[key] ?: return@forEach
-            val pkg = current.packageName ?: return@forEach
+            val pkg = current.packageName
+            if (pkg.isNullOrBlank()) {
+                if (!current.isCustom) mergedApps.remove(key)
+                return@forEach
+            }
             val freshApp = installedByPkg[pkg]
             if (freshApp != null) {
                 mergedApps[key] = current.copy(label = freshApp.label)
+            } else if (!current.isCustom) {
+                mergedApps.remove(key)
             }
         }
 
         val existingPackages = mergedApps.values.mapNotNull { it.packageName }.toSet()
-        val removedSet = state.removedAppIds.toSet()
+        val cleanedRemoved = state.removedAppIds.distinct().filter { id ->
+            val app = mergedApps[id] ?: return@filter false
+            app.isCustom || app.packageName in installedPkgSet
+        }
+        val removedSet = cleanedRemoved.toSet()
+
+        // Dọn app đã gỡ cài đặt khỏi thư mục
+        val cleanedFolders = state.folders.mapValues { (_, folder) ->
+            folder.copy(appIds = folder.appIds.distinct().filter { mergedApps.containsKey(it) })
+        }.filterValues { it.appIds.isNotEmpty() }
+
         val dockSet = state.dockAppIds.toSet()
-        val folderAppSet = state.folders.values.flatMap { it.appIds }.toSet()
+        val folderAppSet = cleanedFolders.values.flatMap { it.appIds }.toSet()
         val placedAppSet = state.placements.filter { !it.isFolder }.map { it.itemId }.toSet()
 
         val newPlacements = state.placements.toMutableList()
@@ -192,7 +220,10 @@ class LauncherRepository(private val context: Context) {
         }
 
         val dock = if (state.dockAppIds.isEmpty()) {
-            mergedApps.values.filter { it.packageName != null && it.id !in removedSet }.take(4).map { it.id }
+            mergedApps.values
+                .filter { it.packageName != null && it.id !in removedSet }
+                .take(4)
+                .map { it.id }
         } else {
             state.dockAppIds.distinct().filter { mergedApps.containsKey(it) }.take(4)
         }
@@ -200,8 +231,10 @@ class LauncherRepository(private val context: Context) {
         val updated = sanitizeState(
             state.copy(
                 apps = mergedApps,
+                folders = cleanedFolders,
                 placements = newPlacements,
                 dockAppIds = dock,
+                removedAppIds = cleanedRemoved,
                 pageCount = pageCount
             )
         )
@@ -373,6 +406,8 @@ class LauncherRepository(private val context: Context) {
         val appsArr = root.optJSONArray("apps") ?: JSONArray()
         for (i in 0 until appsArr.length()) {
             val o = appsArr.getJSONObject(i)
+            val id = o.optString("id", "").trim()
+            if (id.isEmpty()) continue
             val rawColor = o.opt("accentColor")
             val parsedColor = when (rawColor) {
                 is Number -> rawColor.toLong()
@@ -380,8 +415,8 @@ class LauncherRepository(private val context: Context) {
                 else -> 0xFF3B82F6L
             }
             val app = AppItem(
-                id = o.getString("id"),
-                label = o.getString("label"),
+                id = id,
+                label = o.optString("label", id),
                 packageName = o.optString("packageName", "").ifBlank { null },
                 badge = o.optString("badge", "").ifBlank { null },
                 accentColor = parsedColor,
@@ -394,10 +429,15 @@ class LauncherRepository(private val context: Context) {
         val fArr = root.optJSONArray("folders") ?: JSONArray()
         for (i in 0 until fArr.length()) {
             val o = fArr.getJSONObject(i)
+            val id = o.optString("id", "").trim()
+            if (id.isEmpty()) continue
             val ids = mutableListOf<String>()
             val idArr = o.optJSONArray("appIds") ?: JSONArray()
-            for (j in 0 until idArr.length()) ids.add(idArr.getString(j))
-            val folder = FolderItem(o.getString("id"), o.optString("name", "Thư mục"), ids)
+            for (j in 0 until idArr.length()) {
+                val aid = idArr.optString(j, "").trim()
+                if (aid.isNotEmpty()) ids.add(aid)
+            }
+            val folder = FolderItem(id, o.optString("name", "Thư mục"), ids)
             folders[folder.id] = folder
         }
 
@@ -405,9 +445,11 @@ class LauncherRepository(private val context: Context) {
         val plArr = root.optJSONArray("placements") ?: JSONArray()
         for (i in 0 until plArr.length()) {
             val o = plArr.getJSONObject(i)
+            val itemId = o.optString("itemId", "").trim()
+            if (itemId.isEmpty()) continue
             placements.add(
                 PlacedItem(
-                    itemId = o.getString("itemId"),
+                    itemId = itemId,
                     isFolder = o.optBoolean("isFolder", false),
                     pageIndex = o.optInt("pageIndex", 0),
                     normX = o.optDouble("normX", 0.06).toFloat(),
@@ -418,11 +460,17 @@ class LauncherRepository(private val context: Context) {
 
         val dock = mutableListOf<String>()
         val dArr = root.optJSONArray("dockAppIds") ?: JSONArray()
-        for (i in 0 until dArr.length()) dock.add(dArr.getString(i))
+        for (i in 0 until dArr.length()) {
+            val id = dArr.optString(i, "").trim()
+            if (id.isNotEmpty()) dock.add(id)
+        }
 
         val removed = mutableListOf<String>()
         val rArr = root.optJSONArray("removedAppIds") ?: JSONArray()
-        for (i in 0 until rArr.length()) removed.add(rArr.getString(i))
+        for (i in 0 until rArr.length()) {
+            val id = rArr.optString(i, "").trim()
+            if (id.isNotEmpty()) removed.add(id)
+        }
 
         return LauncherState(
             apps = apps,
