@@ -127,6 +127,11 @@ fun LauncherScreen(
         onDispose { clearDragState() }
     }
 
+    // Dọn sạch overlay mỗi khi đổi trang để không kẹt bóng kéo giữa 2 trang
+    LaunchedEffect(pagerState.currentPage) {
+        clearDragState()
+    }
+
     // Tự động lật trang khi giữ item kéo ở mép trái/phải
     LaunchedEffect(dragOverlay?.itemId, edgeTurnDir) {
         val overlay = dragOverlay ?: return@LaunchedEffect
@@ -416,175 +421,181 @@ fun LauncherScreen(
             HorizontalPager(
                 state = pagerState,
                 userScrollEnabled = dragOverlay == null,
+                contentPadding = PaddingValues(0.dp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
                     .onGloballyPositioned { pagerBounds = it.boundsInRoot() }
             ) { pageIndex ->
-                BoxWithConstraints(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 8.dp)
-                ) {
-                    val canvasW = constraints.maxWidth.toFloat()
-                    val canvasH = constraints.maxHeight.toFloat()
-                    val pageItems = state.placements.filter { it.pageIndex == pageIndex }
-                    val itemBoundsMap = remember { mutableStateMapOf<String, Rect>() }
+                key(pageIndex) {
+                    BoxWithConstraints(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 8.dp)
+                    ) {
+                        val canvasW = constraints.maxWidth.toFloat()
+                        val canvasH = constraints.maxHeight.toFloat()
+                        val pageItems = state.placements.filter { it.pageIndex == pageIndex }
+                        val itemBoundsMap = remember { mutableStateMapOf<String, Rect>() }
 
-                    pageItems.forEach { placed ->
-                        var dragDelta by remember(placed.itemId, placed.normX, placed.normY, placed.pageIndex) {
-                            mutableStateOf(Offset.Zero)
-                        }
-                        var dragCenterRoot by remember(placed.itemId) { mutableStateOf(Offset.Zero) }
-
-                        val maxX = maxOf(0f, canvasW - tileWPx)
-                        val maxY = maxOf(0f, canvasH - tileHPx)
-                        val pxX = (placed.normX * canvasW + dragDelta.x).coerceIn(0f, maxX)
-                        val pxY = (placed.normY * canvasH + dragDelta.y).coerceIn(0f, maxY)
-
-                        val isDraggingThis = dragOverlay?.itemId == placed.itemId && !dragOverlay!!.fromDock
-                        val isFolderTarget = folderTargetId == placed.itemId
-
-                        Box(
-                            modifier = Modifier
-                                .zIndex(if (isDraggingThis) 20f else 1f)
-                                .offset { IntOffset(pxX.roundToInt(), pxY.roundToInt()) }
-                                .onGloballyPositioned { itemBoundsMap[placed.itemId] = it.boundsInRoot() }
-                                .graphicsLayer {
-                                    rotationZ = if (isEditMode) jiggle else 0f
-                                    scaleX = if (isFolderTarget) 1.15f else 1f
-                                    scaleY = if (isFolderTarget) 1.15f else 1f
-                                    alpha = if (isDraggingThis) 0.15f else 1f
+                        pageItems.forEach { placed ->
+                            key(pageIndex, placed.isFolder, placed.itemId) {
+                                var totalDragDelta by remember(placed.itemId, placed.normX, placed.normY, pageIndex) {
+                                    mutableStateOf(Offset.Zero)
                                 }
-                                .pointerInput(placed.itemId, isEditMode, canvasW, canvasH) {
-                                    detectDragGestures(
-                                        onDragStart = { touchOffset ->
-                                            isEditMode = true
-                                            val itemRect = itemBoundsMap[placed.itemId]
-                                            val startCenter = if (itemRect != null && itemRect != Rect.Zero) {
-                                                itemRect.topLeft + touchOffset
-                                            } else {
-                                                Offset(
-                                                    rootTopLeft.x + pxX + overlayHalfPx,
-                                                    rootTopLeft.y + pxY + overlayHalfPx
-                                                )
-                                            }
-                                            dragDelta = Offset.Zero
-                                            dragCenterRoot = startCenter
-                                            dragOverlay = DragOverlayState(
-                                                itemId = placed.itemId,
-                                                isFolder = placed.isFolder,
-                                                fromDock = false,
-                                                sourcePageIndex = pageIndex,
-                                                centerInRoot = startCenter
-                                            )
-                                        },
-                                        onDragEnd = {
-                                            val s = latestState
-                                            val activePage = pagerState.currentPage
-                                            val currentItems = s.placements.filter { it.pageIndex == activePage }
-                                            val center = dragCenterRoot
-                                            val droppedOnDock = !placed.isFolder && checkOverDock(center)
-                                            val targetMerge = if (!placed.isFolder && !droppedOnDock) {
-                                                currentItems.firstOrNull { other ->
-                                                    other.itemId != placed.itemId &&
-                                                        itemBoundsMap[other.itemId]?.let { rect ->
-                                                            hypot(center.x - rect.center.x, center.y - rect.center.y) < mergeRadiusPx
-                                                        } == true
-                                                }
-                                            } else null
+                                var dragStartCenter by remember(placed.itemId, pageIndex) {
+                                    mutableStateOf(Offset.Zero)
+                                }
 
-                                            when {
-                                                droppedOnDock -> dropIntoDock(placed.itemId, false, center, activePage)
-                                                targetMerge != null -> mergeIntoFolder(placed.itemId, targetMerge, activePage)
-                                                else -> {
-                                                    val pBounds = latestPagerBounds
-                                                    val relX = if (pBounds.width > 0f) {
-                                                        ((center.x - pBounds.left - overlayHalfPx) / pBounds.width)
-                                                            .coerceIn(0.02f, 0.80f)
-                                                    } else (pxX / maxOf(1f, canvasW)).coerceIn(0.02f, 0.80f)
-                                                    val relY = if (pBounds.height > 0f) {
-                                                        ((center.y - pBounds.top - overlayHalfPx) / pBounds.height)
-                                                            .coerceIn(0.02f, 0.82f)
-                                                    } else (pxY / maxOf(1f, canvasH)).coerceIn(0.02f, 0.82f)
-                                                    val updated = s.placements.map {
-                                                        if (it.itemId == placed.itemId && it.isFolder == placed.isFolder) {
-                                                            it.copy(pageIndex = activePage, normX = relX, normY = relY)
-                                                        } else it
-                                                    }
-                                                    latestOnStateChange(s.copy(placements = updated))
-                                                }
-                                            }
-                                            dragDelta = Offset.Zero
-                                            clearDragState()
-                                        },
-                                        onDragCancel = {
-                                            dragDelta = Offset.Zero
-                                            clearDragState()
-                                        },
-                                        onDrag = { change, amount ->
-                                            change.consume()
-                                            dragDelta += amount
-                                            val nextCenter = dragCenterRoot + amount
-                                            dragCenterRoot = nextCenter
-                                            dragOverlay = DragOverlayState(
-                                                itemId = placed.itemId,
-                                                isFolder = placed.isFolder,
-                                                fromDock = false,
-                                                sourcePageIndex = pageIndex,
-                                                centerInRoot = nextCenter
-                                            )
-                                            val overDock = !placed.isFolder && checkOverDock(nextCenter)
-                                            isHoveringDock = overDock
-                                            edgeTurnDir = if (!overDock) {
-                                                detectEdgeTurn(nextCenter.x, pagerState.currentPage, latestState.pageCount)
-                                            } else 0
-                                            folderTargetId = if (!overDock && edgeTurnDir == 0 && !placed.isFolder) {
-                                                latestState.placements
-                                                    .filter { it.pageIndex == pagerState.currentPage }
-                                                    .firstOrNull { other ->
-                                                        other.itemId != placed.itemId &&
-                                                            itemBoundsMap[other.itemId]?.let { rect ->
-                                                                hypot(nextCenter.x - rect.center.x, nextCenter.y - rect.center.y) < mergeRadiusPx
-                                                            } == true
-                                                    }?.itemId
-                                            } else null
+                                val maxX = maxOf(0f, canvasW - tileWPx)
+                                val maxY = maxOf(0f, canvasH - tileHPx)
+                                val pxX = (placed.normX * canvasW + totalDragDelta.x).coerceIn(0f, maxX)
+                                val pxY = (placed.normY * canvasH + totalDragDelta.y).coerceIn(0f, maxY)
+
+                                val isDraggingThis = dragOverlay?.itemId == placed.itemId && !dragOverlay!!.fromDock
+                                val isFolderTarget = folderTargetId == placed.itemId
+
+                                Box(
+                                    modifier = Modifier
+                                        .zIndex(if (isDraggingThis) 20f else 1f)
+                                        .offset { IntOffset(pxX.roundToInt(), pxY.roundToInt()) }
+                                        .onGloballyPositioned { itemBoundsMap[placed.itemId] = it.boundsInRoot() }
+                                        .graphicsLayer {
+                                            rotationZ = if (isEditMode) jiggle else 0f
+                                            scaleX = if (isFolderTarget) 1.15f else 1f
+                                            scaleY = if (isFolderTarget) 1.15f else 1f
+                                            alpha = if (isDraggingThis) 0.15f else 1f
                                         }
-                                    )
-                                }
-                        ) {
-                            if (placed.isFolder) {
-                                val folder = state.folders[placed.itemId]
-                                if (folder != null) {
-                                    FolderTile(
-                                        folder = folder,
-                                        apps = state.apps,
-                                        textColor = textColor,
-                                        onClick = { openFolderId = folder.id }
-                                    )
-                                }
-                            } else {
-                                val app = state.apps[placed.itemId]
-                                if (app != null) {
-                                    AppIconTile(
-                                        app = app,
-                                        textColor = textColor,
-                                        isEditMode = isEditMode,
-                                        onRemove = {
-                                            val s = latestState
-                                            latestOnStateChange(
-                                                s.copy(
-                                                    placements = s.placements.filterNot { !it.isFolder && it.itemId == app.id },
-                                                    removedAppIds = (s.removedAppIds + app.id).distinct()
-                                                )
+                                        .pointerInput(pageIndex, placed.itemId, isEditMode, canvasW, canvasH) {
+                                            detectDragGestures(
+                                                onDragStart = { touchOffset ->
+                                                    isEditMode = true
+                                                    val itemRect = itemBoundsMap[placed.itemId]
+                                                    val startCenter = if (itemRect != null && itemRect != Rect.Zero) {
+                                                        itemRect.topLeft + touchOffset
+                                                    } else {
+                                                        Offset(
+                                                            rootTopLeft.x + pxX + overlayHalfPx,
+                                                            rootTopLeft.y + pxY + overlayHalfPx
+                                                        )
+                                                    }
+                                                    totalDragDelta = Offset.Zero
+                                                    dragStartCenter = startCenter
+                                                    dragOverlay = DragOverlayState(
+                                                        itemId = placed.itemId,
+                                                        isFolder = placed.isFolder,
+                                                        fromDock = false,
+                                                        sourcePageIndex = pageIndex,
+                                                        centerInRoot = startCenter
+                                                    )
+                                                },
+                                                onDragEnd = {
+                                                    val s = latestState
+                                                    val activePage = pagerState.currentPage
+                                                    val currentItems = s.placements.filter { it.pageIndex == activePage }
+                                                    val center = dragStartCenter + totalDragDelta
+                                                    val droppedOnDock = !placed.isFolder && checkOverDock(center)
+                                                    val targetMerge = if (!placed.isFolder && !droppedOnDock) {
+                                                        currentItems.firstOrNull { other ->
+                                                            other.itemId != placed.itemId &&
+                                                                itemBoundsMap[other.itemId]?.let { rect ->
+                                                                    hypot(center.x - rect.center.x, center.y - rect.center.y) < mergeRadiusPx
+                                                                } == true
+                                                        }
+                                                    } else null
+
+                                                    when {
+                                                        droppedOnDock -> dropIntoDock(placed.itemId, false, center, activePage)
+                                                        targetMerge != null -> mergeIntoFolder(placed.itemId, targetMerge, activePage)
+                                                        else -> {
+                                                            val pBounds = latestPagerBounds
+                                                            val relX = if (pBounds.width > 0f) {
+                                                                ((center.x - pBounds.left - overlayHalfPx) / pBounds.width)
+                                                                    .coerceIn(0.02f, 0.80f)
+                                                            } else (pxX / maxOf(1f, canvasW)).coerceIn(0.02f, 0.80f)
+                                                            val relY = if (pBounds.height > 0f) {
+                                                                ((center.y - pBounds.top - overlayHalfPx) / pBounds.height)
+                                                                    .coerceIn(0.02f, 0.82f)
+                                                            } else (pxY / maxOf(1f, canvasH)).coerceIn(0.02f, 0.82f)
+                                                            val updated = s.placements.map {
+                                                                if (it.itemId == placed.itemId && it.isFolder == placed.isFolder) {
+                                                                    it.copy(pageIndex = activePage, normX = relX, normY = relY)
+                                                                } else it
+                                                            }
+                                                            latestOnStateChange(s.copy(placements = updated))
+                                                        }
+                                                    }
+                                                    totalDragDelta = Offset.Zero
+                                                    clearDragState()
+                                                },
+                                                onDragCancel = {
+                                                    totalDragDelta = Offset.Zero
+                                                    clearDragState()
+                                                },
+                                                onDrag = { change, amount ->
+                                                    change.consume()
+                                                    totalDragDelta += amount
+                                                    val nextCenter = dragStartCenter + totalDragDelta
+                                                    dragOverlay = DragOverlayState(
+                                                        itemId = placed.itemId,
+                                                        isFolder = placed.isFolder,
+                                                        fromDock = false,
+                                                        sourcePageIndex = pageIndex,
+                                                        centerInRoot = nextCenter
+                                                    )
+                                                    val overDock = !placed.isFolder && checkOverDock(nextCenter)
+                                                    isHoveringDock = overDock
+                                                    edgeTurnDir = if (!overDock) {
+                                                        detectEdgeTurn(nextCenter.x, pagerState.currentPage, latestState.pageCount)
+                                                    } else 0
+                                                    folderTargetId = if (!overDock && edgeTurnDir == 0 && !placed.isFolder) {
+                                                        latestState.placements
+                                                            .filter { it.pageIndex == pagerState.currentPage }
+                                                            .firstOrNull { other ->
+                                                                other.itemId != placed.itemId &&
+                                                                    itemBoundsMap[other.itemId]?.let { rect ->
+                                                                        hypot(nextCenter.x - rect.center.x, nextCenter.y - rect.center.y) < mergeRadiusPx
+                                                                    } == true
+                                                            }?.itemId
+                                                    } else null
+                                                }
                                             )
-                                        },
-                                        onClick = {
-                                            if (isEditMode) return@AppIconTile
-                                            launchApp(app)
-                                        },
-                                        onLongClick = { isEditMode = true }
-                                    )
+                                        }
+                                ) {
+                                    if (placed.isFolder) {
+                                        val folder = state.folders[placed.itemId]
+                                        if (folder != null) {
+                                            FolderTile(
+                                                folder = folder,
+                                                apps = state.apps,
+                                                textColor = textColor,
+                                                onClick = { openFolderId = folder.id }
+                                            )
+                                        }
+                                    } else {
+                                        val app = state.apps[placed.itemId]
+                                        if (app != null) {
+                                            AppIconTile(
+                                                app = app,
+                                                textColor = textColor,
+                                                isEditMode = isEditMode,
+                                                onRemove = {
+                                                    val s = latestState
+                                                    latestOnStateChange(
+                                                        s.copy(
+                                                            placements = s.placements.filterNot { !it.isFolder && it.itemId == app.id },
+                                                            removedAppIds = (s.removedAppIds + app.id).distinct()
+                                                        )
+                                                    )
+                                                },
+                                                onClick = {
+                                                    if (isEditMode) return@AppIconTile
+                                                    launchApp(app)
+                                                },
+                                                onLongClick = { isEditMode = true }
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -634,7 +645,8 @@ fun LauncherScreen(
                 visibleDockIds.forEach { appId ->
                     val app = state.apps[appId] ?: return@forEach
                     var dockItemCenter by remember(appId) { mutableStateOf(Offset.Zero) }
-                    var dockDragCenter by remember(appId) { mutableStateOf(Offset.Zero) }
+                    var dockDragDelta by remember(appId) { mutableStateOf(Offset.Zero) }
+                    var dockStartCenter by remember(appId) { mutableStateOf(Offset.Zero) }
                     val isDraggingThis = dragOverlay?.itemId == appId && dragOverlay!!.fromDock
 
                     Box(
@@ -649,7 +661,8 @@ fun LauncherScreen(
                                 detectDragGestures(
                                     onDragStart = { _ ->
                                         isEditMode = true
-                                        dockDragCenter = dockItemCenter
+                                        dockDragDelta = Offset.Zero
+                                        dockStartCenter = dockItemCenter
                                         dragOverlay = DragOverlayState(
                                             itemId = appId,
                                             isFolder = false,
@@ -661,7 +674,7 @@ fun LauncherScreen(
                                     onDragEnd = {
                                         val s = latestState
                                         val pBounds = latestPagerBounds
-                                        val center = dockDragCenter
+                                        val center = dockStartCenter + dockDragDelta
                                         if (checkOverDock(center)) {
                                             dropIntoDock(appId, true, center, pagerState.currentPage)
                                         } else {
@@ -688,15 +701,17 @@ fun LauncherScreen(
                                                 )
                                             )
                                         }
+                                        dockDragDelta = Offset.Zero
                                         clearDragState()
                                     },
                                     onDragCancel = {
+                                        dockDragDelta = Offset.Zero
                                         clearDragState()
                                     },
                                     onDrag = { change, amount ->
                                         change.consume()
-                                        val nextCenter = dockDragCenter + amount
-                                        dockDragCenter = nextCenter
+                                        dockDragDelta += amount
+                                        val nextCenter = dockStartCenter + dockDragDelta
                                         dragOverlay = DragOverlayState(
                                             itemId = appId,
                                             isFolder = false,
