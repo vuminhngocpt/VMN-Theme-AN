@@ -56,13 +56,19 @@ private data class DragOverlayState(
     val centerInRoot: Offset
 )
 
-private fun isOverDock(center: Offset, dockBounds: Rect): Boolean {
+private fun isOverDock(
+    center: Offset,
+    dockBounds: Rect,
+    extraTopPx: Float,
+    extraSidePx: Float,
+    extraBottomPx: Float
+): Boolean {
     if (dockBounds == Rect.Zero) return false
     val hitRect = Rect(
-        left = dockBounds.left - 18f,
-        top = dockBounds.top - 64f,
-        right = dockBounds.right + 18f,
-        bottom = dockBounds.bottom + 24f
+        left = dockBounds.left - extraSidePx,
+        top = dockBounds.top - extraTopPx,
+        right = dockBounds.right + extraSidePx,
+        bottom = dockBounds.bottom + extraBottomPx
     )
     return hitRect.contains(center)
 }
@@ -77,7 +83,6 @@ fun LauncherScreen(
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
 
-    // Luôn giữ bản mới nhất của state và callback để tránh stale state trong pointerInput
     val latestState by rememberUpdatedState(state)
     val latestOnStateChange by rememberUpdatedState(onStateChange)
 
@@ -86,11 +91,21 @@ fun LauncherScreen(
     var showAddApp by remember { mutableStateOf(false) }
     var openFolderId by remember { mutableStateOf<String?>(null) }
 
+    var rootTopLeft by remember { mutableStateOf(Offset.Zero) }
     var dockBounds by remember { mutableStateOf(Rect.Zero) }
     var pagerBounds by remember { mutableStateOf(Rect.Zero) }
     var dragOverlay by remember { mutableStateOf<DragOverlayState?>(null) }
     var isHoveringDock by remember { mutableStateOf(false) }
     var folderTargetId by remember { mutableStateOf<String?>(null) }
+
+    val latestDockBounds by rememberUpdatedState(dockBounds)
+    val latestPagerBounds by rememberUpdatedState(pagerBounds)
+
+    val overlayHalfPx = with(density) { 36.dp.toPx() }
+    val mergeRadiusPx = with(density) { 46.dp.toPx() }
+    val dockHitTopPx = with(density) { 64.dp.toPx() }
+    val dockHitSidePx = with(density) { 22.dp.toPx() }
+    val dockHitBottomPx = with(density) { 24.dp.toPx() }
 
     val pagerState = rememberPagerState(pageCount = { maxOf(1, state.pageCount) })
 
@@ -152,14 +167,17 @@ fun LauncherScreen(
         }
     }
 
+    fun checkOverDock(center: Offset): Boolean =
+        isOverDock(center, latestDockBounds, dockHitTopPx, dockHitSidePx, dockHitBottomPx)
+
     fun dropIntoDock(appId: String, fromDock: Boolean, dropCenter: Offset, currentPage: Int) {
         val s = latestState
-        // Tuyệt đối không cho phép folderId hoặc id không hợp lệ lọt vào Dock
+        val dBounds = latestDockBounds
         if (appId !in s.apps) return
 
         val currentDock = s.dockAppIds.distinct().filter { it in s.apps }.take(4).toMutableList()
-        val slotWidth = (dockBounds.width / maxOf(1, if (fromDock) currentDock.size else 4)).coerceAtLeast(1f)
-        val targetIdx = ((dropCenter.x - dockBounds.left) / slotWidth)
+        val slotWidth = (dBounds.width / maxOf(1, if (fromDock) currentDock.size else 4)).coerceAtLeast(1f)
+        val targetIdx = ((dropCenter.x - dBounds.left) / slotWidth)
             .toInt()
             .coerceIn(0, maxOf(0, currentDock.size - 1))
 
@@ -183,7 +201,7 @@ fun LauncherScreen(
             currentDock.add(appId)
             latestOnStateChange(s.copy(dockAppIds = currentDock, placements = placementsWithoutApp))
         } else {
-            val swapIdx = ((dropCenter.x - dockBounds.left) / (dockBounds.width / 4f).coerceAtLeast(1f))
+            val swapIdx = ((dropCenter.x - dBounds.left) / (dBounds.width / 4f).coerceAtLeast(1f))
                 .toInt()
                 .coerceIn(0, 3)
             val evictedId = currentDock[swapIdx]
@@ -235,15 +253,16 @@ fun LauncherScreen(
         }
     }
 
-    val overlayHalfPx = with(density) { 36.dp.toPx() }
-    val mergeRadiusPx = with(density) { 34.dp.toPx() }
-
     val visibleDockIds = state.dockAppIds
         .distinct()
         .filter { state.apps.containsKey(it) }
         .take(4)
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .onGloballyPositioned { rootTopLeft = it.boundsInRoot().topLeft }
+    ) {
         // 1. Borderless Liquid Glass Wallpaper + Drifting Clouds
         Box(
             modifier = Modifier
@@ -376,7 +395,7 @@ fun LauncherScreen(
                                     scaleY = if (isFolderTarget) 1.15f else 1f
                                     alpha = if (isDraggingThis) 0.15f else 1f
                                 }
-                                .pointerInput(placed.itemId, isEditMode, canvasW, canvasH, dockBounds) {
+                                .pointerInput(placed.itemId, isEditMode, canvasW, canvasH) {
                                     detectDragGestures(
                                         onDragStart = { _ ->
                                             isEditMode = true
@@ -394,7 +413,7 @@ fun LauncherScreen(
                                             val currentItems = s.placements.filter { it.pageIndex == pageIndex }
                                             val center = dragOverlay?.centerInRoot
                                                 ?: (itemBoundsMap[placed.itemId]?.center ?: Offset.Zero)
-                                            val droppedOnDock = !placed.isFolder && isOverDock(center, dockBounds)
+                                            val droppedOnDock = !placed.isFolder && checkOverDock(center)
                                             val targetMerge = if (!placed.isFolder && !droppedOnDock) {
                                                 currentItems.firstOrNull { other ->
                                                     other.itemId != placed.itemId &&
@@ -439,7 +458,7 @@ fun LauncherScreen(
                                                 fromDock = false,
                                                 centerInRoot = nextCenter
                                             )
-                                            val overDock = !placed.isFolder && isOverDock(nextCenter, dockBounds)
+                                            val overDock = !placed.isFolder && checkOverDock(nextCenter)
                                             isHoveringDock = overDock
                                             folderTargetId = if (!overDock && !placed.isFolder) {
                                                 latestState.placements
@@ -545,7 +564,7 @@ fun LauncherScreen(
                                 rotationZ = if (isEditMode) jiggle else 0f
                                 alpha = if (isDraggingThis) 0.15f else 1f
                             }
-                            .pointerInput(appId, isEditMode, dockBounds, pagerBounds) {
+                            .pointerInput(appId, isEditMode) {
                                 detectDragGestures(
                                     onDragStart = { _ ->
                                         isEditMode = true
@@ -558,17 +577,18 @@ fun LauncherScreen(
                                     },
                                     onDragEnd = {
                                         val s = latestState
+                                        val pBounds = latestPagerBounds
                                         val center = dragOverlay?.centerInRoot ?: dockItemCenter
-                                        if (isOverDock(center, dockBounds)) {
+                                        if (checkOverDock(center)) {
                                             dropIntoDock(appId, true, center, pagerState.currentPage)
                                         } else {
                                             val newDock = s.dockAppIds.filterNot { it == appId }
-                                            val relX = if (pagerBounds.width > 0f) {
-                                                ((center.x - pagerBounds.left - overlayHalfPx) / pagerBounds.width)
+                                            val relX = if (pBounds.width > 0f) {
+                                                ((center.x - pBounds.left - overlayHalfPx) / pBounds.width)
                                                     .coerceIn(0.02f, 0.80f)
                                             } else 0.2f
-                                            val relY = if (pagerBounds.height > 0f) {
-                                                ((center.y - pagerBounds.top - overlayHalfPx) / pagerBounds.height)
+                                            val relY = if (pBounds.height > 0f) {
+                                                ((center.y - pBounds.top - overlayHalfPx) / pBounds.height)
                                                     .coerceIn(0.02f, 0.82f)
                                             } else 0.55f
                                             val promoted = PlacedItem(
@@ -601,7 +621,7 @@ fun LauncherScreen(
                                             fromDock = true,
                                             centerInRoot = nextCenter
                                         )
-                                        isHoveringDock = isOverDock(nextCenter, dockBounds)
+                                        isHoveringDock = checkOverDock(nextCenter)
                                     }
                                 )
                             }
@@ -655,17 +675,14 @@ fun LauncherScreen(
             }
         }
 
-        // Floating Drag Preview Overlay (centered under finger, DPI-safe)
+        // Floating Drag Preview Overlay (aligned relative to root Box, DPI-safe)
         dragOverlay?.let { overlay ->
+            val localX = overlay.centerInRoot.x - rootTopLeft.x - overlayHalfPx
+            val localY = overlay.centerInRoot.y - rootTopLeft.y - overlayHalfPx
             Box(
                 modifier = Modifier
                     .zIndex(30f)
-                    .offset {
-                        IntOffset(
-                            (overlay.centerInRoot.x - overlayHalfPx).roundToInt(),
-                            (overlay.centerInRoot.y - overlayHalfPx).roundToInt()
-                        )
-                    }
+                    .offset { IntOffset(localX.roundToInt(), localY.roundToInt()) }
                     .graphicsLayer {
                         scaleX = 1.15f
                         scaleY = 1.15f
