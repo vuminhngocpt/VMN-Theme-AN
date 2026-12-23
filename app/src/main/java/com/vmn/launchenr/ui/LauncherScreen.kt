@@ -77,6 +77,10 @@ fun LauncherScreen(
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
 
+    // Luôn giữ bản mới nhất của state và callback để tránh stale state trong pointerInput
+    val latestState by rememberUpdatedState(state)
+    val latestOnStateChange by rememberUpdatedState(onStateChange)
+
     var isEditMode by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
     var showAddApp by remember { mutableStateOf(false) }
@@ -149,7 +153,11 @@ fun LauncherScreen(
     }
 
     fun dropIntoDock(appId: String, fromDock: Boolean, dropCenter: Offset, currentPage: Int) {
-        val currentDock = state.dockAppIds.take(4).toMutableList()
+        val s = latestState
+        // Tuyệt đối không cho phép folderId hoặc id không hợp lệ lọt vào Dock
+        if (appId !in s.apps) return
+
+        val currentDock = s.dockAppIds.distinct().filter { it in s.apps }.take(4).toMutableList()
         val slotWidth = (dockBounds.width / maxOf(1, if (fromDock) currentDock.size else 4)).coerceAtLeast(1f)
         val targetIdx = ((dropCenter.x - dockBounds.left) / slotWidth)
             .toInt()
@@ -160,20 +168,20 @@ fun LauncherScreen(
             if (oldIdx != -1 && oldIdx != targetIdx) {
                 currentDock.removeAt(oldIdx)
                 currentDock.add(targetIdx, appId)
-                onStateChange(state.copy(dockAppIds = currentDock))
+                latestOnStateChange(s.copy(dockAppIds = currentDock))
             }
             return
         }
 
-        val placementsWithoutApp = state.placements.filterNot { !it.isFolder && it.itemId == appId }
+        val placementsWithoutApp = s.placements.filterNot { !it.isFolder && it.itemId == appId }
         if (appId in currentDock) {
-            onStateChange(state.copy(placements = placementsWithoutApp))
+            latestOnStateChange(s.copy(placements = placementsWithoutApp))
             return
         }
 
         if (currentDock.size < 4) {
             currentDock.add(appId)
-            onStateChange(state.copy(dockAppIds = currentDock, placements = placementsWithoutApp))
+            latestOnStateChange(s.copy(dockAppIds = currentDock, placements = placementsWithoutApp))
         } else {
             val swapIdx = ((dropCenter.x - dockBounds.left) / (dockBounds.width / 4f).coerceAtLeast(1f))
                 .toInt()
@@ -181,7 +189,7 @@ fun LauncherScreen(
             val evictedId = currentDock[swapIdx]
             currentDock[swapIdx] = appId
             val alreadyOnPage = placementsWithoutApp.any { !it.isFolder && it.itemId == evictedId }
-            val nextPlacements = if (alreadyOnPage) {
+            val nextPlacements = if (alreadyOnPage || evictedId !in s.apps) {
                 placementsWithoutApp
             } else {
                 placementsWithoutApp + PlacedItem(
@@ -192,21 +200,22 @@ fun LauncherScreen(
                     normY = 0.72f
                 )
             }
-            onStateChange(state.copy(dockAppIds = currentDock, placements = nextPlacements))
+            latestOnStateChange(s.copy(dockAppIds = currentDock, placements = nextPlacements))
         }
     }
 
     fun mergeIntoFolder(draggedAppId: String, targetPlaced: PlacedItem, pageIndex: Int) {
-        if (targetPlaced.itemId == draggedAppId) return
-        val withoutDragged = state.placements.filterNot { !it.isFolder && it.itemId == draggedAppId }
-        val folders = state.folders.toMutableMap()
+        val s = latestState
+        if (targetPlaced.itemId == draggedAppId || draggedAppId !in s.apps) return
+        val withoutDragged = s.placements.filterNot { !it.isFolder && it.itemId == draggedAppId }
+        val folders = s.folders.toMutableMap()
 
         if (targetPlaced.isFolder) {
             val existing = folders[targetPlaced.itemId] ?: return
             if (draggedAppId !in existing.appIds) {
                 folders[targetPlaced.itemId] = existing.copy(appIds = existing.appIds + draggedAppId)
             }
-            onStateChange(state.copy(folders = folders, placements = withoutDragged))
+            latestOnStateChange(s.copy(folders = folders, placements = withoutDragged))
         } else {
             val folderId = "folder_${UUID.randomUUID().toString().take(8)}"
             folders[folderId] = FolderItem(
@@ -222,12 +231,17 @@ fun LauncherScreen(
                     normX = targetPlaced.normX,
                     normY = targetPlaced.normY
                 )
-            onStateChange(state.copy(folders = folders, placements = nextPlacements))
+            latestOnStateChange(s.copy(folders = folders, placements = nextPlacements))
         }
     }
 
     val overlayHalfPx = with(density) { 36.dp.toPx() }
     val mergeRadiusPx = with(density) { 34.dp.toPx() }
+
+    val visibleDockIds = state.dockAppIds
+        .distinct()
+        .filter { state.apps.containsKey(it) }
+        .take(4)
 
     Box(modifier = Modifier.fillMaxSize()) {
         // 1. Borderless Liquid Glass Wallpaper + Drifting Clouds
@@ -282,24 +296,26 @@ fun LauncherScreen(
                 ) {
                     GlassPillButton("Cài đặt", Icons.Rounded.Settings) { showSettings = true }
                     GlassPillButton("+ Trang", null) {
-                        val nextCount = state.pageCount + 1
-                        onStateChange(state.copy(pageCount = nextCount))
+                        val s = latestState
+                        val nextCount = s.pageCount + 1
+                        latestOnStateChange(s.copy(pageCount = nextCount))
                         scope.launch { pagerState.animateScrollToPage(nextCount - 1) }
                     }
                     if (state.pageCount > 1) {
                         GlassPillButton("Xoá trang", null) {
+                            val s = latestState
                             val delIdx = pagerState.currentPage
                             val targetIdx = if (delIdx > 0) delIdx - 1 else 0
-                            val updatedPlacements = state.placements.map { p ->
+                            val updatedPlacements = s.placements.map { p ->
                                 when {
                                     p.pageIndex == delIdx -> p.copy(pageIndex = targetIdx)
                                     p.pageIndex > delIdx -> p.copy(pageIndex = p.pageIndex - 1)
                                     else -> p
                                 }
                             }
-                            onStateChange(
-                                state.copy(
-                                    pageCount = maxOf(1, state.pageCount - 1),
+                            latestOnStateChange(
+                                s.copy(
+                                    pageCount = maxOf(1, s.pageCount - 1),
                                     placements = updatedPlacements
                                 )
                             )
@@ -374,11 +390,13 @@ fun LauncherScreen(
                                             )
                                         },
                                         onDragEnd = {
+                                            val s = latestState
+                                            val currentItems = s.placements.filter { it.pageIndex == pageIndex }
                                             val center = dragOverlay?.centerInRoot
                                                 ?: (itemBoundsMap[placed.itemId]?.center ?: Offset.Zero)
                                             val droppedOnDock = !placed.isFolder && isOverDock(center, dockBounds)
                                             val targetMerge = if (!placed.isFolder && !droppedOnDock) {
-                                                pageItems.firstOrNull { other ->
+                                                currentItems.firstOrNull { other ->
                                                     other.itemId != placed.itemId &&
                                                         itemBoundsMap[other.itemId]?.let { rect ->
                                                             hypot(center.x - rect.center.x, center.y - rect.center.y) < mergeRadiusPx
@@ -392,12 +410,12 @@ fun LauncherScreen(
                                                 else -> {
                                                     val newNormX = (pxX / maxOf(1f, canvasW)).coerceIn(0.02f, 0.80f)
                                                     val newNormY = (pxY / maxOf(1f, canvasH)).coerceIn(0.02f, 0.82f)
-                                                    val updated = state.placements.map {
+                                                    val updated = s.placements.map {
                                                         if (it.itemId == placed.itemId) {
                                                             it.copy(normX = newNormX, normY = newNormY)
                                                         } else it
                                                     }
-                                                    onStateChange(state.copy(placements = updated))
+                                                    latestOnStateChange(s.copy(placements = updated))
                                                 }
                                             }
                                             dragDelta = Offset.Zero
@@ -424,12 +442,14 @@ fun LauncherScreen(
                                             val overDock = !placed.isFolder && isOverDock(nextCenter, dockBounds)
                                             isHoveringDock = overDock
                                             folderTargetId = if (!overDock && !placed.isFolder) {
-                                                pageItems.firstOrNull { other ->
-                                                    other.itemId != placed.itemId &&
-                                                        itemBoundsMap[other.itemId]?.let { rect ->
-                                                            hypot(nextCenter.x - rect.center.x, nextCenter.y - rect.center.y) < mergeRadiusPx
-                                                        } == true
-                                                }?.itemId
+                                                latestState.placements
+                                                    .filter { it.pageIndex == pageIndex }
+                                                    .firstOrNull { other ->
+                                                        other.itemId != placed.itemId &&
+                                                            itemBoundsMap[other.itemId]?.let { rect ->
+                                                                hypot(nextCenter.x - rect.center.x, nextCenter.y - rect.center.y) < mergeRadiusPx
+                                                            } == true
+                                                    }?.itemId
                                             } else null
                                         }
                                     )
@@ -453,10 +473,11 @@ fun LauncherScreen(
                                         textColor = textColor,
                                         isEditMode = isEditMode,
                                         onRemove = {
-                                            onStateChange(
-                                                state.copy(
-                                                    placements = state.placements.filterNot { it.itemId == app.id },
-                                                    removedAppIds = (state.removedAppIds + app.id).distinct()
+                                            val s = latestState
+                                            latestOnStateChange(
+                                                s.copy(
+                                                    placements = s.placements.filterNot { !it.isFolder && it.itemId == app.id },
+                                                    removedAppIds = (s.removedAppIds + app.id).distinct()
                                                 )
                                             )
                                         },
@@ -512,7 +533,7 @@ fun LauncherScreen(
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                state.dockAppIds.take(4).forEach { appId ->
+                visibleDockIds.forEach { appId ->
                     val app = state.apps[appId] ?: return@forEach
                     var dockItemCenter by remember(appId) { mutableStateOf(Offset.Zero) }
                     val isDraggingThis = dragOverlay?.itemId == appId && dragOverlay!!.fromDock
@@ -536,11 +557,12 @@ fun LauncherScreen(
                                         )
                                     },
                                     onDragEnd = {
+                                        val s = latestState
                                         val center = dragOverlay?.centerInRoot ?: dockItemCenter
                                         if (isOverDock(center, dockBounds)) {
                                             dropIntoDock(appId, true, center, pagerState.currentPage)
                                         } else {
-                                            val newDock = state.dockAppIds.filterNot { it == appId }
+                                            val newDock = s.dockAppIds.filterNot { it == appId }
                                             val relX = if (pagerBounds.width > 0f) {
                                                 ((center.x - pagerBounds.left - overlayHalfPx) / pagerBounds.width)
                                                     .coerceIn(0.02f, 0.80f)
@@ -556,10 +578,10 @@ fun LauncherScreen(
                                                 normX = relX,
                                                 normY = relY
                                             )
-                                            onStateChange(
-                                                state.copy(
+                                            latestOnStateChange(
+                                                s.copy(
                                                     dockAppIds = newDock,
-                                                    placements = state.placements.filterNot { it.itemId == appId } + promoted
+                                                    placements = s.placements.filterNot { !it.isFolder && it.itemId == appId } + promoted
                                                 )
                                             )
                                         }
@@ -589,18 +611,24 @@ fun LauncherScreen(
                             textColor = textColor,
                             isEditMode = isEditMode,
                             onRemove = {
-                                val remainingDock = state.dockAppIds.filterNot { it == app.id }
-                                val movedToPage = PlacedItem(
-                                    itemId = app.id,
-                                    isFolder = false,
-                                    pageIndex = pagerState.currentPage,
-                                    normX = 0.12f,
-                                    normY = 0.65f
-                                )
-                                onStateChange(
-                                    state.copy(
+                                val s = latestState
+                                val remainingDock = s.dockAppIds.filterNot { it == app.id }
+                                val alreadyOnPage = s.placements.any { !it.isFolder && it.itemId == app.id }
+                                val nextPlacements = if (alreadyOnPage) {
+                                    s.placements
+                                } else {
+                                    s.placements + PlacedItem(
+                                        itemId = app.id,
+                                        isFolder = false,
+                                        pageIndex = pagerState.currentPage,
+                                        normX = 0.12f,
+                                        normY = 0.65f
+                                    )
+                                }
+                                latestOnStateChange(
+                                    s.copy(
                                         dockAppIds = remainingDock,
-                                        placements = state.placements.filterNot { it.itemId == app.id } + movedToPage
+                                        placements = nextPlacements
                                     )
                                 )
                             },
@@ -612,7 +640,7 @@ fun LauncherScreen(
                         )
                     }
                 }
-                if (isEditMode && state.dockAppIds.size < 4) {
+                if (isEditMode && visibleDockIds.size < 4) {
                     Box(
                         modifier = Modifier
                             .size(58.dp)
@@ -712,9 +740,10 @@ fun LauncherScreen(
                                         onLongClick = {}
                                     )
                                     TextButton(onClick = {
+                                        val s = latestState
                                         val remaining = folder.appIds.filterNot { it == aId }
-                                        val newFolders = state.folders.toMutableMap()
-                                        var newPlacements = state.placements.toMutableList()
+                                        val newFolders = s.folders.toMutableMap()
+                                        var newPlacements = s.placements.toMutableList()
                                         if (remaining.size <= 1) {
                                             newFolders.remove(fId)
                                             newPlacements = newPlacements.filterNot { it.itemId == fId }.toMutableList()
@@ -726,7 +755,7 @@ fun LauncherScreen(
                                             newFolders[fId] = folder.copy(appIds = remaining)
                                         }
                                         newPlacements.add(PlacedItem(aId, false, pagerState.currentPage, 0.35f, 0.35f))
-                                        onStateChange(state.copy(folders = newFolders, placements = newPlacements))
+                                        latestOnStateChange(s.copy(folders = newFolders, placements = newPlacements))
                                     }) {
                                         Text("↗ Ra ngoài", fontSize = 11.sp)
                                     }
@@ -743,8 +772,8 @@ fun LauncherScreen(
         SettingsSheet(
             state = state,
             onDismiss = { showSettings = false },
-            onUpdatePrefs = { prefs -> onStateChange(state.copy(prefs = prefs)) },
-            onAddPage = { onStateChange(state.copy(pageCount = state.pageCount + 1)) },
+            onUpdatePrefs = { prefs -> latestOnStateChange(latestState.copy(prefs = prefs)) },
+            onAddPage = { latestOnStateChange(latestState.copy(pageCount = latestState.pageCount + 1)) },
             onResetDefault = {
                 onResetDefault()
                 showSettings = false
@@ -758,15 +787,16 @@ fun LauncherScreen(
             currentPage = pagerState.currentPage,
             onDismiss = { showAddApp = false },
             onRestoreApp = { appId ->
-                val nextDock = if (state.dockAppIds.size < 4 && appId !in state.dockAppIds) {
-                    state.dockAppIds + appId
-                } else state.dockAppIds
-                onStateChange(
-                    state.copy(
+                val s = latestState
+                val nextDock = if (s.dockAppIds.size < 4 && appId !in s.dockAppIds && appId in s.apps) {
+                    s.dockAppIds + appId
+                } else s.dockAppIds
+                latestOnStateChange(
+                    s.copy(
                         dockAppIds = nextDock,
-                        removedAppIds = state.removedAppIds.filterNot { it == appId },
-                        placements = if (appId in nextDock) state.placements else {
-                            state.placements + PlacedItem(appId, false, pagerState.currentPage, 0.1f, 0.1f)
+                        removedAppIds = s.removedAppIds.filterNot { it == appId },
+                        placements = if (appId in nextDock) s.placements else {
+                            s.placements + PlacedItem(appId, false, pagerState.currentPage, 0.1f, 0.1f)
                         }
                     )
                 )
