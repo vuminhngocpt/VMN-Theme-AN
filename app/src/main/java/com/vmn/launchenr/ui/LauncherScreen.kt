@@ -227,6 +227,7 @@ fun LauncherScreen(
     }
 
     val overlayHalfPx = with(density) { 36.dp.toPx() }
+    val mergeRadiusPx = with(density) { 34.dp.toPx() }
 
     Box(modifier = Modifier.fillMaxSize()) {
         // 1. Borderless Liquid Glass Wallpaper + Drifting Clouds
@@ -361,15 +362,15 @@ fun LauncherScreen(
                                 }
                                 .pointerInput(placed.itemId, isEditMode, canvasW, canvasH, dockBounds) {
                                     detectDragGestures(
-                                        onDragStart = { startOffset ->
+                                        onDragStart = { _ ->
                                             isEditMode = true
-                                            val base = itemBoundsMap[placed.itemId]?.topLeft ?: Offset.Zero
+                                            val center = itemBoundsMap[placed.itemId]?.center ?: Offset.Zero
                                             dragDelta = Offset.Zero
                                             dragOverlay = DragOverlayState(
                                                 itemId = placed.itemId,
                                                 isFolder = placed.isFolder,
                                                 fromDock = false,
-                                                centerInRoot = base + startOffset
+                                                centerInRoot = center
                                             )
                                         },
                                         onDragEnd = {
@@ -380,7 +381,7 @@ fun LauncherScreen(
                                                 pageItems.firstOrNull { other ->
                                                     other.itemId != placed.itemId &&
                                                         itemBoundsMap[other.itemId]?.let { rect ->
-                                                            hypot(center.x - rect.center.x, center.y - rect.center.y) < 68f
+                                                            hypot(center.x - rect.center.x, center.y - rect.center.y) < mergeRadiusPx
                                                         } == true
                                                 }
                                             } else null
@@ -426,7 +427,7 @@ fun LauncherScreen(
                                                 pageItems.firstOrNull { other ->
                                                     other.itemId != placed.itemId &&
                                                         itemBoundsMap[other.itemId]?.let { rect ->
-                                                            hypot(nextCenter.x - rect.center.x, nextCenter.y - rect.center.y) < 68f
+                                                            hypot(nextCenter.x - rect.center.x, nextCenter.y - rect.center.y) < mergeRadiusPx
                                                         } == true
                                                 }?.itemId
                                             } else null
@@ -525,13 +526,13 @@ fun LauncherScreen(
                             }
                             .pointerInput(appId, isEditMode, dockBounds, pagerBounds) {
                                 detectDragGestures(
-                                    onDragStart = { startOffset ->
+                                    onDragStart = { _ ->
                                         isEditMode = true
                                         dragOverlay = DragOverlayState(
                                             itemId = appId,
                                             isFolder = false,
                                             fromDock = true,
-                                            centerInRoot = dockItemCenter + startOffset
+                                            centerInRoot = dockItemCenter
                                         )
                                     },
                                     onDragEnd = {
@@ -572,7 +573,12 @@ fun LauncherScreen(
                                     onDrag = { change, amount ->
                                         change.consume()
                                         val nextCenter = (dragOverlay?.centerInRoot ?: dockItemCenter) + amount
-                                        dragOverlay = DragOverlayState(appId, false.not(), true, nextCenter)
+                                        dragOverlay = DragOverlayState(
+                                            itemId = appId,
+                                            isFolder = false,
+                                            fromDock = true,
+                                            centerInRoot = nextCenter
+                                        )
                                         isHoveringDock = isOverDock(nextCenter, dockBounds)
                                     }
                                 )
