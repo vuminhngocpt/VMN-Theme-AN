@@ -3,10 +3,12 @@ package com.vmn.launchenr.ui
 import android.content.Intent
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
@@ -75,6 +77,7 @@ private fun isOverDock(
     return hitRect.contains(center)
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun LauncherScreen(
     state: LauncherState,
@@ -108,7 +111,7 @@ fun LauncherScreen(
     val tileWPx = with(density) { 74.dp.toPx() }
     val tileHPx = with(density) { 102.dp.toPx() }
     val edgeZonePx = with(density) { 36.dp.toPx() }
-    val mergeRadiusPx = with(density) { 46.dp.toPx() }
+    val mergeRadiusPx = with(density) { 56.dp.toPx() }
     val dockHitTopPx = with(density) { 64.dp.toPx() }
     val dockHitSidePx = with(density) { 22.dp.toPx() }
     val dockHitBottomPx = with(density) { 24.dp.toPx() }
@@ -123,12 +126,10 @@ fun LauncherScreen(
         edgeTurnDir = 0
     }
 
-    // Dọn sạch overlay nếu composable rời màn hình
     DisposableEffect(Unit) {
         onDispose { clearDragState() }
     }
 
-    // Dọn sạch overlay khi vuốt trang, đổi trang hoặc thoát/vào Edit Mode
     LaunchedEffect(pagerState.currentPage, pagerState.isScrollInProgress) {
         if (pagerState.isScrollInProgress) {
             clearDragState()
@@ -169,7 +170,7 @@ fun LauncherScreen(
         }
     }
 
-    // Live FPS Counter (only active when enabled in Settings)
+    // Live FPS Counter
     var currentFps by remember { mutableIntStateOf(0) }
     LaunchedEffect(state.prefs.showFps) {
         if (!state.prefs.showFps) return@LaunchedEffect
@@ -194,7 +195,6 @@ fun LauncherScreen(
     val isLight = state.prefs.themeMode == ThemeMode.LIGHT
     val textColor = if (isLight) Color(0xFF111827) else Color(0xFFF5F7FA)
 
-    // Drifting cloud animation on GPU
     val infiniteTransition = rememberInfiniteTransition(label = "clouds")
     val cloudDrift1 by infiniteTransition.animateFloat(
         initialValue = -0.15f,
@@ -209,7 +209,6 @@ fun LauncherScreen(
         label = "c2"
     )
 
-    // Jiggle animation in Edit Mode
     val jiggle by infiniteTransition.animateFloat(
         initialValue = -1.6f,
         targetValue = 1.6f,
@@ -483,17 +482,17 @@ fun LauncherScreen(
                                             scaleY = if (isFolderTarget) 1.15f else 1f
                                             alpha = if (isDraggingThis) 0.15f else 1f
                                         }
-                                        .pointerInput(pageIndex, placed.itemId, isEditMode, canvasW, canvasH) {
+                                        .pointerInput(pageIndex, placed.itemId, placed.isFolder, isEditMode, canvasW, canvasH) {
                                             detectDragGestures(
-                                                onDragStart = { touchOffset ->
+                                                onDragStart = { _ ->
                                                     isEditMode = true
                                                     val itemRect = itemBoundsMap[boundsKey]
                                                     val startCenter = if (itemRect != null && itemRect != Rect.Zero) {
-                                                        itemRect.topLeft + touchOffset
+                                                        itemRect.center
                                                     } else {
                                                         Offset(
-                                                            rootTopLeft.x + pxX + overlayHalfPx,
-                                                            rootTopLeft.y + pxY + overlayHalfPx
+                                                            rootTopLeft.x + pxX + tileWPx / 2f,
+                                                            rootTopLeft.y + pxY + tileHPx / 2f
                                                         )
                                                     }
                                                     totalDragDelta = Offset.Zero
@@ -512,9 +511,10 @@ fun LauncherScreen(
                                                     val currentItems = s.placements.filter { it.pageIndex == activePage }
                                                     val center = dragStartCenter + totalDragDelta
                                                     val droppedOnDock = !placed.isFolder && checkOverDock(center)
-                                                    val targetMerge = if (!placed.isFolder && !droppedOnDock) {
+                                                    val targetMerge = if (!droppedOnDock) {
                                                         currentItems.firstOrNull { other ->
                                                             other.itemId != placed.itemId &&
+                                                                !(placed.isFolder && other.isFolder) &&
                                                                 itemBoundsMap["${activePage}_${other.isFolder}_${other.itemId}"]?.let { rect ->
                                                                     hypot(center.x - rect.center.x, center.y - rect.center.y) < mergeRadiusPx
                                                                 } == true
@@ -523,7 +523,13 @@ fun LauncherScreen(
 
                                                     when {
                                                         droppedOnDock -> dropIntoDock(placed.itemId, false, center, activePage)
-                                                        targetMerge != null -> mergeIntoFolder(placed.itemId, targetMerge, activePage)
+                                                        targetMerge != null -> {
+                                                            if (placed.isFolder && !targetMerge.isFolder) {
+                                                                mergeIntoFolder(targetMerge.itemId, placed, activePage)
+                                                            } else {
+                                                                mergeIntoFolder(placed.itemId, targetMerge, activePage)
+                                                            }
+                                                        }
                                                         else -> {
                                                             val pBounds = latestPagerBounds
                                                             val relX = if (pBounds.width > 0f) {
@@ -565,12 +571,13 @@ fun LauncherScreen(
                                                     edgeTurnDir = if (!overDock) {
                                                         detectEdgeTurn(nextCenter.x, pagerState.currentPage, latestState.pageCount)
                                                     } else 0
-                                                    folderTargetId = if (!overDock && edgeTurnDir == 0 && !placed.isFolder) {
+                                                    folderTargetId = if (!overDock && edgeTurnDir == 0) {
                                                         val activePage = pagerState.currentPage
                                                         latestState.placements
                                                             .filter { it.pageIndex == activePage }
                                                             .firstOrNull { other ->
                                                                 other.itemId != placed.itemId &&
+                                                                    !(placed.isFolder && other.isFolder) &&
                                                                     itemBoundsMap["${activePage}_${other.isFolder}_${other.itemId}"]?.let { rect ->
                                                                         hypot(nextCenter.x - rect.center.x, nextCenter.y - rect.center.y) < mergeRadiusPx
                                                                     } == true
@@ -989,6 +996,7 @@ private fun GlassPillButton(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun AppIconTile(
     app: AppItem,
@@ -1014,12 +1022,10 @@ private fun AppIconTile(
                     .align(Alignment.Center)
                     .clip(RoundedCornerShape(16.dp))
                     .background(if (iconBitmap != null) Color.Transparent else Color(app.accentColor))
-                    .pointerInput(app.id, isEditMode) {
-                        detectTapGestures(
-                            onTap = { onClick() },
-                            onLongPress = { onLongClick() }
-                        )
-                    },
+                    .combinedClickable(
+                        onClick = onClick,
+                        onLongClick = onLongClick
+                    ),
                 contentAlignment = Alignment.Center
             ) {
                 if (iconBitmap != null) {
