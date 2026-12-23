@@ -97,6 +97,7 @@ fun LauncherScreen(
     var openFolderId by remember { mutableStateOf<String?>(null) }
 
     var rootTopLeft by remember { mutableStateOf(Offset.Zero) }
+    var canvasTopLeft by remember { mutableStateOf(Offset.Zero) }
     var dockBounds by remember { mutableStateOf(Rect.Zero) }
     var pagerBounds by remember { mutableStateOf(Rect.Zero) }
     var dragOverlay by remember { mutableStateOf<DragOverlayState?>(null) }
@@ -106,12 +107,13 @@ fun LauncherScreen(
 
     val latestDockBounds by rememberUpdatedState(dockBounds)
     val latestPagerBounds by rememberUpdatedState(pagerBounds)
+    val latestCanvasTopLeft by rememberUpdatedState(canvasTopLeft)
 
     val overlayHalfPx = with(density) { 36.dp.toPx() }
     val tileWPx = with(density) { 74.dp.toPx() }
     val tileHPx = with(density) { 102.dp.toPx() }
     val edgeZonePx = with(density) { 36.dp.toPx() }
-    val mergeRadiusPx = with(density) { 56.dp.toPx() }
+    val mergeRadiusPx = with(density) { 38.dp.toPx() }
     val dockHitTopPx = with(density) { 64.dp.toPx() }
     val dockHitSidePx = with(density) { 22.dp.toPx() }
     val dockHitBottomPx = with(density) { 24.dp.toPx() }
@@ -446,6 +448,7 @@ fun LauncherScreen(
                         modifier = Modifier
                             .fillMaxSize()
                             .padding(horizontal = 8.dp)
+                            .onGloballyPositioned { canvasTopLeft = it.boundsInRoot().topLeft }
                     ) {
                         val canvasW = constraints.maxWidth.toFloat()
                         val canvasH = constraints.maxHeight.toFloat()
@@ -453,7 +456,7 @@ fun LauncherScreen(
 
                         pageItems.forEach { placed ->
                             val boundsKey = "${pageIndex}_${placed.isFolder}_${placed.itemId}"
-                            key(pageIndex, placed.isFolder, placed.itemId, isEditMode) {
+                            key(pageIndex, placed.isFolder, placed.itemId) {
                                 var totalDragDelta by remember(placed.itemId, placed.normX, placed.normY, pageIndex) {
                                     mutableStateOf(Offset.Zero)
                                 }
@@ -482,19 +485,15 @@ fun LauncherScreen(
                                             scaleY = if (isFolderTarget) 1.15f else 1f
                                             alpha = if (isDraggingThis) 0.15f else 1f
                                         }
-                                        .pointerInput(pageIndex, placed.itemId, placed.isFolder, isEditMode, canvasW, canvasH) {
+                                        .pointerInput(pageIndex, placed.itemId, placed.isFolder, canvasW, canvasH) {
                                             detectDragGestures(
                                                 onDragStart = { _ ->
                                                     isEditMode = true
-                                                    val itemRect = itemBoundsMap[boundsKey]
-                                                    val startCenter = if (itemRect != null && itemRect != Rect.Zero) {
-                                                        itemRect.center
-                                                    } else {
-                                                        Offset(
-                                                            rootTopLeft.x + pxX + tileWPx / 2f,
-                                                            rootTopLeft.y + pxY + tileHPx / 2f
-                                                        )
-                                                    }
+                                                    val origin = latestCanvasTopLeft
+                                                    val startCenter = Offset(
+                                                        origin.x + pxX + tileWPx / 2f,
+                                                        origin.y + pxY + tileHPx / 2f
+                                                    )
                                                     totalDragDelta = Offset.Zero
                                                     dragStartCenter = startCenter
                                                     dragOverlay = DragOverlayState(
@@ -531,17 +530,11 @@ fun LauncherScreen(
                                                             }
                                                         }
                                                         else -> {
-                                                            val pBounds = latestPagerBounds
-                                                            val availW = maxOf(1f, pBounds.width - tileWPx)
-                                                            val availH = maxOf(1f, pBounds.height - tileHPx)
-                                                            val relX = if (pBounds.width > 0f) {
-                                                                ((center.x - pBounds.left - tileWPx / 2f) / availW)
-                                                                    .coerceIn(0f, 0.85f)
-                                                            } else (pxX / maxOf(1f, canvasW)).coerceIn(0f, 0.85f)
-                                                            val relY = if (pBounds.height > 0f) {
-                                                                ((center.y - pBounds.top - tileHPx / 2f) / availH)
-                                                                    .coerceIn(0f, 0.86f)
-                                                            } else (pxY / maxOf(1f, canvasH)).coerceIn(0f, 0.86f)
+                                                            val origin = latestCanvasTopLeft
+                                                            val localLeft = (center.x - origin.x - tileWPx / 2f).coerceIn(0f, maxX)
+                                                            val localTop = (center.y - origin.y - tileHPx / 2f).coerceIn(0f, maxY)
+                                                            val relX = if (canvasW > 0f) (localLeft / canvasW).coerceIn(0f, 0.85f) else placed.normX
+                                                            val relY = if (canvasH > 0f) (localTop / canvasH).coerceIn(0f, 0.86f) else placed.normY
                                                             val updated = s.placements.map {
                                                                 if (it.itemId == placed.itemId && it.isFolder == placed.isFolder) {
                                                                     it.copy(pageIndex = activePage, normX = relX, normY = relY)
