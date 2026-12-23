@@ -114,6 +114,7 @@ fun LauncherScreen(
     val dockHitBottomPx = with(density) { 24.dp.toPx() }
 
     val pagerState = rememberPagerState(pageCount = { maxOf(1, state.pageCount) })
+    val itemBoundsMap = remember { mutableStateMapOf<String, Rect>() }
 
     fun clearDragState() {
         dragOverlay = null
@@ -127,7 +128,13 @@ fun LauncherScreen(
         onDispose { clearDragState() }
     }
 
-    // Dọn sạch overlay mỗi khi đổi trang để không kẹt bóng kéo giữa 2 trang
+    // Dọn sạch overlay ngay khi bắt đầu vuốt trang hoặc đổi trang
+    LaunchedEffect(pagerState.currentPage, pagerState.isScrollInProgress) {
+        if (pagerState.isScrollInProgress) {
+            clearDragState()
+        }
+    }
+
     LaunchedEffect(pagerState.currentPage) {
         clearDragState()
     }
@@ -135,8 +142,9 @@ fun LauncherScreen(
     // Tự động lật trang khi giữ item kéo ở mép trái/phải
     LaunchedEffect(dragOverlay?.itemId, edgeTurnDir) {
         val overlay = dragOverlay ?: return@LaunchedEffect
-        if (overlay.fromDock || edgeTurnDir == 0) return@LaunchedEffect
+        if (overlay.fromDock || edgeTurnDir == 0 || pagerState.isScrollInProgress) return@LaunchedEffect
         delay(550L)
+        if (pagerState.isScrollInProgress) return@LaunchedEffect
         val s = latestState
         val cur = pagerState.currentPage
         val targetPage = (cur + edgeTurnDir).coerceIn(0, maxOf(0, s.pageCount - 1))
@@ -436,9 +444,9 @@ fun LauncherScreen(
                         val canvasW = constraints.maxWidth.toFloat()
                         val canvasH = constraints.maxHeight.toFloat()
                         val pageItems = state.placements.filter { it.pageIndex == pageIndex }
-                        val itemBoundsMap = remember { mutableStateMapOf<String, Rect>() }
 
                         pageItems.forEach { placed ->
+                            val boundsKey = "${pageIndex}_${placed.isFolder}_${placed.itemId}"
                             key(pageIndex, placed.isFolder, placed.itemId) {
                                 var totalDragDelta by remember(placed.itemId, placed.normX, placed.normY, pageIndex) {
                                     mutableStateOf(Offset.Zero)
@@ -452,14 +460,16 @@ fun LauncherScreen(
                                 val pxX = (placed.normX * canvasW + totalDragDelta.x).coerceIn(0f, maxX)
                                 val pxY = (placed.normY * canvasH + totalDragDelta.y).coerceIn(0f, maxY)
 
-                                val isDraggingThis = dragOverlay?.itemId == placed.itemId && !dragOverlay!!.fromDock
+                                val isDraggingThis = dragOverlay?.itemId == placed.itemId &&
+                                    dragOverlay?.sourcePageIndex == pageIndex &&
+                                    !dragOverlay!!.fromDock
                                 val isFolderTarget = folderTargetId == placed.itemId
 
                                 Box(
                                     modifier = Modifier
                                         .zIndex(if (isDraggingThis) 20f else 1f)
                                         .offset { IntOffset(pxX.roundToInt(), pxY.roundToInt()) }
-                                        .onGloballyPositioned { itemBoundsMap[placed.itemId] = it.boundsInRoot() }
+                                        .onGloballyPositioned { itemBoundsMap[boundsKey] = it.boundsInRoot() }
                                         .graphicsLayer {
                                             rotationZ = if (isEditMode) jiggle else 0f
                                             scaleX = if (isFolderTarget) 1.15f else 1f
@@ -470,7 +480,7 @@ fun LauncherScreen(
                                             detectDragGestures(
                                                 onDragStart = { touchOffset ->
                                                     isEditMode = true
-                                                    val itemRect = itemBoundsMap[placed.itemId]
+                                                    val itemRect = itemBoundsMap[boundsKey]
                                                     val startCenter = if (itemRect != null && itemRect != Rect.Zero) {
                                                         itemRect.topLeft + touchOffset
                                                     } else {
@@ -498,7 +508,7 @@ fun LauncherScreen(
                                                     val targetMerge = if (!placed.isFolder && !droppedOnDock) {
                                                         currentItems.firstOrNull { other ->
                                                             other.itemId != placed.itemId &&
-                                                                itemBoundsMap[other.itemId]?.let { rect ->
+                                                                itemBoundsMap["${activePage}_${other.isFolder}_${other.itemId}"]?.let { rect ->
                                                                     hypot(center.x - rect.center.x, center.y - rect.center.y) < mergeRadiusPx
                                                                 } == true
                                                         }
@@ -549,11 +559,12 @@ fun LauncherScreen(
                                                         detectEdgeTurn(nextCenter.x, pagerState.currentPage, latestState.pageCount)
                                                     } else 0
                                                     folderTargetId = if (!overDock && edgeTurnDir == 0 && !placed.isFolder) {
+                                                        val activePage = pagerState.currentPage
                                                         latestState.placements
-                                                            .filter { it.pageIndex == pagerState.currentPage }
+                                                            .filter { it.pageIndex == activePage }
                                                             .firstOrNull { other ->
                                                                 other.itemId != placed.itemId &&
-                                                                    itemBoundsMap[other.itemId]?.let { rect ->
+                                                                    itemBoundsMap["${activePage}_${other.isFolder}_${other.itemId}"]?.let { rect ->
                                                                         hypot(nextCenter.x - rect.center.x, nextCenter.y - rect.center.y) < mergeRadiusPx
                                                                     } == true
                                                             }?.itemId
@@ -986,11 +997,7 @@ private fun AppIconTile(
     }
 
     Column(
-        modifier = Modifier
-            .width(74.dp)
-            .pointerInput(app.id) {
-                detectTapGestures(onTap = { onClick() }, onLongPress = { onLongClick() })
-            },
+        modifier = Modifier.width(74.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Box(modifier = Modifier.size(62.dp)) {
@@ -999,7 +1006,8 @@ private fun AppIconTile(
                     .size(58.dp)
                     .align(Alignment.Center)
                     .clip(RoundedCornerShape(16.dp))
-                    .background(if (iconBitmap != null) Color.Transparent else Color(app.accentColor)),
+                    .background(if (iconBitmap != null) Color.Transparent else Color(app.accentColor))
+                    .clickable(onClick = onClick),
                 contentAlignment = Alignment.Center
             ) {
                 if (iconBitmap != null) {
