@@ -55,8 +55,8 @@ object AppIconCache {
     }
 
     private fun drawableToBitmap(drawable: Drawable): Bitmap {
-        val width = drawable.intrinsicWidth.takeIf { it > 0 } ?: 144
-        val height = drawable.intrinsicHeight.takeIf { it > 0 } ?: 144
+        val width = drawable.intrinsicWidth.takeIf { it in 1..512 } ?: 144
+        val height = drawable.intrinsicHeight.takeIf { it in 1..512 } ?: 144
         val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
         drawable.setBounds(0, 0, canvas.width, canvas.height)
@@ -78,12 +78,13 @@ class LauncherRepository(private val context: Context) {
                 return syncWithInstalledPackages(loaded)
             }
         }
-        return buildDefaultState()
+        return buildDefaultState().also { saveState(it) }
     }
 
     fun saveState(state: LauncherState) {
         runCatching {
-            sp.edit().putString(keyState, serializeState(state)).apply()
+            val sanitized = sanitizeState(state)
+            sp.edit().putString(keyState, serializeState(sanitized)).apply()
         }
     }
 
@@ -94,14 +95,44 @@ class LauncherRepository(private val context: Context) {
         return fresh
     }
 
+    private fun sanitizeState(state: LauncherState): LauncherState {
+        val validFolders = state.folders.filterValues { it.appIds.isNotEmpty() }
+        val cleanDock = state.dockAppIds
+            .distinct()
+            .filter { state.apps.containsKey(it) }
+            .take(4)
+
+        val cleanPlacements = state.placements
+            .distinctBy { "${it.isFolder}_${it.itemId}" }
+            .filter { placed ->
+                if (placed.isFolder) validFolders.containsKey(placed.itemId)
+                else state.apps.containsKey(placed.itemId) && placed.itemId !in cleanDock
+            }
+            .map { placed ->
+                placed.copy(
+                    pageIndex = placed.pageIndex.coerceIn(0, maxOf(0, state.pageCount - 1)),
+                    normX = placed.normX.coerceIn(0.02f, 0.80f),
+                    normY = placed.normY.coerceIn(0.02f, 0.82f)
+                )
+            }
+
+        return state.copy(
+            folders = validFolders,
+            dockAppIds = cleanDock,
+            placements = cleanPlacements,
+            removedAppIds = state.removedAppIds.distinct(),
+            pageCount = maxOf(1, state.pageCount)
+        )
+    }
+
     private fun syncWithInstalledPackages(state: LauncherState): LauncherState {
         val installed = queryInstalledApps()
-        if (installed.isEmpty()) return state
+        if (installed.isEmpty()) return sanitizeState(state)
 
         val installedByPkg = installed.associateBy { it.packageName }
         val mergedApps = state.apps.toMutableMap()
 
-        // Cập nhật label/accent nếu ứng dụng đã cài có thay đổi
+        // Cập nhật label cho ứng dụng đã cài có thay đổi
         mergedApps.keys.toList().forEach { key ->
             val current = mergedApps[key] ?: return@forEach
             val pkg = current.packageName ?: return@forEach
@@ -112,6 +143,11 @@ class LauncherRepository(private val context: Context) {
         }
 
         val existingPackages = mergedApps.values.mapNotNull { it.packageName }.toSet()
+        val removedSet = state.removedAppIds.toSet()
+        val dockSet = state.dockAppIds.toSet()
+        val folderAppSet = state.folders.values.flatMap { it.appIds }.toSet()
+        val placedAppSet = state.placements.filter { !it.isFolder }.map { it.itemId }.toSet()
+
         val newPlacements = state.placements.toMutableList()
         var pageCount = maxOf(1, state.pageCount)
         var addedCount = 0
@@ -120,37 +156,56 @@ class LauncherRepository(private val context: Context) {
             val pkg = app.packageName ?: return@forEach
             if (pkg !in existingPackages) {
                 mergedApps[app.id] = app
-                val pageIdx = pageCount - 1
-                val slot = addedCount % 12
-                val col = slot % 4
-                val row = slot / 4
+                if (app.id !in removedSet && app.id !in dockSet && app.id !in folderAppSet) {
+                    val pageIdx = pageCount - 1
+                    val slot = addedCount % 12
+                    val col = slot % 4
+                    val row = slot / 4
+                    newPlacements.add(
+                        PlacedItem(
+                            itemId = app.id,
+                            isFolder = false,
+                            pageIndex = pageIdx,
+                            normX = (0.06f + col * 0.235f).coerceIn(0.02f, 0.80f),
+                            normY = (0.05f + row * 0.22f).coerceIn(0.02f, 0.82f)
+                        )
+                    )
+                    addedCount++
+                    if (addedCount % 12 == 0) pageCount++
+                }
+            } else if (
+                app.id !in removedSet &&
+                app.id !in dockSet &&
+                app.id !in folderAppSet &&
+                app.id !in placedAppSet
+            ) {
                 newPlacements.add(
                     PlacedItem(
                         itemId = app.id,
                         isFolder = false,
-                        pageIndex = pageIdx,
-                        normX = (0.06f + col * 0.235f).coerceIn(0.02f, 0.80f),
-                        normY = (0.05f + row * 0.22f).coerceIn(0.02f, 0.82f)
+                        pageIndex = pageCount - 1,
+                        normX = 0.06f,
+                        normY = 0.05f
                     )
                 )
-                addedCount++
-                if (addedCount % 12 == 0) pageCount++
             }
         }
 
         val dock = if (state.dockAppIds.isEmpty()) {
-            mergedApps.values.filter { it.packageName != null }.take(4).map { it.id }
+            mergedApps.values.filter { it.packageName != null && it.id !in removedSet }.take(4).map { it.id }
         } else {
-            state.dockAppIds.filter { mergedApps.containsKey(it) }.take(4)
+            state.dockAppIds.distinct().filter { mergedApps.containsKey(it) }.take(4)
         }
 
-        val updated = state.copy(
-            apps = mergedApps,
-            placements = newPlacements,
-            dockAppIds = dock,
-            pageCount = pageCount
+        val updated = sanitizeState(
+            state.copy(
+                apps = mergedApps,
+                placements = newPlacements,
+                dockAppIds = dock,
+                pageCount = pageCount
+            )
         )
-        if (addedCount > 0 || dock != state.dockAppIds) {
+        if (addedCount > 0 || updated != state) {
             saveState(updated)
         }
         return updated
@@ -212,11 +267,12 @@ class LauncherRepository(private val context: Context) {
 
         val appMap = apps.associateBy { it.id }
         val dockIds = apps.take(4).map { it.id }
+        val dockSet = dockIds.toSet()
 
         val placements = mutableListOf<PlacedItem>()
         val cols = 4
         val perPage = 12
-        apps.forEachIndexed { index, app ->
+        apps.filter { it.id !in dockSet }.forEachIndexed { index, app ->
             val page = index / perPage
             val slot = index % perPage
             val col = slot % cols
@@ -234,7 +290,7 @@ class LauncherRepository(private val context: Context) {
             )
         }
 
-        val pageCount = maxOf(2, ((apps.size - 1) / perPage) + 1)
+        val pageCount = maxOf(2, ((apps.size - dockIds.size - 1) / perPage) + 1)
 
         return LauncherState(
             apps = appMap,
