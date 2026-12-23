@@ -373,7 +373,7 @@ fun LauncherScreen(
                 .fillMaxSize()
                 .windowInsetsPadding(WindowInsets.systemBars)
                 .then(
-                    if (dragOverlay == null) {
+                    if (!isEditMode && dragOverlay == null) {
                         Modifier.pointerInput(Unit) {
                             detectTapGestures(onLongPress = { isEditMode = true })
                         }
@@ -434,7 +434,7 @@ fun LauncherScreen(
             // 3. Horizontal Pager with Free-Form (x, y) Coordinate Canvas
             HorizontalPager(
                 state = pagerState,
-                userScrollEnabled = dragOverlay == null,
+                userScrollEnabled = dragOverlay == null && !isHoveringDock,
                 contentPadding = PaddingValues(0.dp),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -453,7 +453,7 @@ fun LauncherScreen(
 
                         pageItems.forEach { placed ->
                             val boundsKey = "${pageIndex}_${placed.isFolder}_${placed.itemId}"
-                            key(pageIndex, placed.isFolder, placed.itemId) {
+                            key(pageIndex, placed.isFolder, placed.itemId, isEditMode) {
                                 var totalDragDelta by remember(placed.itemId, placed.normX, placed.normY, pageIndex) {
                                     mutableStateOf(Offset.Zero)
                                 }
@@ -532,14 +532,16 @@ fun LauncherScreen(
                                                         }
                                                         else -> {
                                                             val pBounds = latestPagerBounds
+                                                            val availW = maxOf(1f, pBounds.width - tileWPx)
+                                                            val availH = maxOf(1f, pBounds.height - tileHPx)
                                                             val relX = if (pBounds.width > 0f) {
-                                                                ((center.x - pBounds.left - overlayHalfPx) / pBounds.width)
-                                                                    .coerceIn(0.02f, 0.80f)
-                                                            } else (pxX / maxOf(1f, canvasW)).coerceIn(0.02f, 0.80f)
+                                                                ((center.x - pBounds.left - tileWPx / 2f) / availW)
+                                                                    .coerceIn(0f, 0.85f)
+                                                            } else (pxX / maxOf(1f, canvasW)).coerceIn(0f, 0.85f)
                                                             val relY = if (pBounds.height > 0f) {
-                                                                ((center.y - pBounds.top - overlayHalfPx) / pBounds.height)
-                                                                    .coerceIn(0.02f, 0.82f)
-                                                            } else (pxY / maxOf(1f, canvasH)).coerceIn(0.02f, 0.82f)
+                                                                ((center.y - pBounds.top - tileHPx / 2f) / availH)
+                                                                    .coerceIn(0f, 0.86f)
+                                                            } else (pxY / maxOf(1f, canvasH)).coerceIn(0f, 0.86f)
                                                             val updated = s.placements.map {
                                                                 if (it.itemId == placed.itemId && it.isFolder == placed.isFolder) {
                                                                     it.copy(pageIndex = activePage, normX = relX, normY = relY)
@@ -594,7 +596,10 @@ fun LauncherScreen(
                                                 folder = folder,
                                                 apps = state.apps,
                                                 textColor = textColor,
-                                                onClick = { openFolderId = folder.id }
+                                                isEditMode = isEditMode,
+                                                onClick = {
+                                                    if (!isEditMode) openFolderId = folder.id
+                                                }
                                             )
                                         }
                                     } else {
@@ -833,7 +838,13 @@ fun LauncherScreen(
                 if (overlay.isFolder) {
                     val folder = state.folders[overlay.itemId]
                     if (folder != null) {
-                        FolderTile(folder = folder, apps = state.apps, textColor = textColor, onClick = {})
+                        FolderTile(
+                            folder = folder,
+                            apps = state.apps,
+                            textColor = textColor,
+                            isEditMode = false,
+                            onClick = {}
+                        )
                     }
                 } else {
                     val app = state.apps[overlay.itemId]
@@ -1023,6 +1034,7 @@ private fun AppIconTile(
                     .clip(RoundedCornerShape(16.dp))
                     .background(if (iconBitmap != null) Color.Transparent else Color(app.accentColor))
                     .combinedClickable(
+                        enabled = !isEditMode,
                         onClick = onClick,
                         onLongClick = onLongClick
                     ),
@@ -1086,6 +1098,7 @@ private fun FolderTile(
     folder: FolderItem,
     apps: Map<String, AppItem>,
     textColor: Color,
+    isEditMode: Boolean,
     onClick: () -> Unit
 ) {
     val context = LocalContext.current
@@ -1093,7 +1106,7 @@ private fun FolderTile(
     Column(
         modifier = Modifier
             .width(74.dp)
-            .clickable(onClick = onClick),
+            .clickable(enabled = !isEditMode, onClick = onClick),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Box(
