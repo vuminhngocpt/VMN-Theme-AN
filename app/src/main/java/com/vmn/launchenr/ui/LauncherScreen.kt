@@ -106,7 +106,7 @@ fun LauncherScreen(
 
     val overlayHalfPx = with(density) { 36.dp.toPx() }
     val tileWPx = with(density) { 74.dp.toPx() }
-    val tileHPx = with(density) { 96.dp.toPx() }
+    val tileHPx = with(density) { 102.dp.toPx() }
     val edgeZonePx = with(density) { 36.dp.toPx() }
     val mergeRadiusPx = with(density) { 46.dp.toPx() }
     val dockHitTopPx = with(density) { 64.dp.toPx() }
@@ -123,12 +123,12 @@ fun LauncherScreen(
         edgeTurnDir = 0
     }
 
-    // Dọn sạch overlay nếu composable rời màn hình (mở App Drawer, Recents, v.v.)
+    // Dọn sạch overlay nếu composable rời màn hình
     DisposableEffect(Unit) {
         onDispose { clearDragState() }
     }
 
-    // Dọn sạch overlay ngay khi bắt đầu vuốt trang hoặc đổi trang
+    // Dọn sạch overlay khi vuốt trang, đổi trang hoặc thoát/vào Edit Mode
     LaunchedEffect(pagerState.currentPage, pagerState.isScrollInProgress) {
         if (pagerState.isScrollInProgress) {
             clearDragState()
@@ -139,12 +139,18 @@ fun LauncherScreen(
         clearDragState()
     }
 
+    LaunchedEffect(isEditMode) {
+        if (!isEditMode) {
+            clearDragState()
+        }
+    }
+
     // Tự động lật trang khi giữ item kéo ở mép trái/phải
     LaunchedEffect(dragOverlay?.itemId, edgeTurnDir) {
         val overlay = dragOverlay ?: return@LaunchedEffect
         if (overlay.fromDock || edgeTurnDir == 0 || pagerState.isScrollInProgress) return@LaunchedEffect
         delay(550L)
-        if (pagerState.isScrollInProgress) return@LaunchedEffect
+        if (pagerState.isScrollInProgress || dragOverlay?.itemId != overlay.itemId) return@LaunchedEffect
         val s = latestState
         val cur = pagerState.currentPage
         val targetPage = (cur + edgeTurnDir).coerceIn(0, maxOf(0, s.pageCount - 1))
@@ -158,6 +164,7 @@ fun LauncherScreen(
                 } else p
             }
             latestOnStateChange(s.copy(placements = updated))
+            clearDragState()
             pagerState.animateScrollToPage(targetPage)
         }
     }
@@ -361,7 +368,7 @@ fun LauncherScreen(
             }
         }
 
-        // 2. Main Foreground Layout (không tự tắt Edit Mode khi chạm hụt; thoát bằng nút "Xong")
+        // 2. Main Foreground Layout
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -1007,7 +1014,12 @@ private fun AppIconTile(
                     .align(Alignment.Center)
                     .clip(RoundedCornerShape(16.dp))
                     .background(if (iconBitmap != null) Color.Transparent else Color(app.accentColor))
-                    .clickable(onClick = onClick),
+                    .pointerInput(app.id, isEditMode) {
+                        detectTapGestures(
+                            onTap = { onClick() },
+                            onLongPress = { onLongClick() }
+                        )
+                    },
                 contentAlignment = Alignment.Center
             ) {
                 if (iconBitmap != null) {
