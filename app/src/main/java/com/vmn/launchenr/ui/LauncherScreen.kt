@@ -107,13 +107,25 @@ fun LauncherScreen(
     val overlayHalfPx = with(density) { 36.dp.toPx() }
     val tileWPx = with(density) { 74.dp.toPx() }
     val tileHPx = with(density) { 96.dp.toPx() }
-    val edgeZonePx = with(density) { 34.dp.toPx() }
+    val edgeZonePx = with(density) { 36.dp.toPx() }
     val mergeRadiusPx = with(density) { 46.dp.toPx() }
     val dockHitTopPx = with(density) { 64.dp.toPx() }
     val dockHitSidePx = with(density) { 22.dp.toPx() }
     val dockHitBottomPx = with(density) { 24.dp.toPx() }
 
     val pagerState = rememberPagerState(pageCount = { maxOf(1, state.pageCount) })
+
+    fun clearDragState() {
+        dragOverlay = null
+        isHoveringDock = false
+        folderTargetId = null
+        edgeTurnDir = 0
+    }
+
+    // Dọn sạch overlay nếu composable rời màn hình (mở App Drawer, Recents, v.v.)
+    DisposableEffect(Unit) {
+        onDispose { clearDragState() }
+    }
 
     // Tự động lật trang khi giữ item kéo ở mép trái/phải
     LaunchedEffect(dragOverlay?.itemId, edgeTurnDir) {
@@ -271,22 +283,27 @@ fun LauncherScreen(
             if (draggedAppId !in existing.appIds) {
                 folders[targetPlaced.itemId] = existing.copy(appIds = existing.appIds + draggedAppId)
             }
-            latestOnStateChange(s.copy(folders = folders, placements = withoutDragged))
+            latestOnStateChange(
+                s.copy(
+                    folders = folders,
+                    placements = withoutDragged.distinctBy { "${it.isFolder}_${it.itemId}" }
+                )
+            )
         } else {
             val folderId = "folder_${UUID.randomUUID().toString().take(8)}"
             folders[folderId] = FolderItem(
                 id = folderId,
                 name = "Thư mục",
-                appIds = listOf(targetPlaced.itemId, draggedAppId)
+                appIds = listOf(targetPlaced.itemId, draggedAppId).distinct()
             )
-            val nextPlacements = withoutDragged.filterNot { !it.isFolder && it.itemId == targetPlaced.itemId } +
+            val nextPlacements = (withoutDragged.filterNot { !it.isFolder && it.itemId == targetPlaced.itemId } +
                 PlacedItem(
                     itemId = folderId,
                     isFolder = true,
                     pageIndex = pageIndex,
                     normX = targetPlaced.normX,
                     normY = targetPlaced.normY
-                )
+                )).distinctBy { "${it.isFolder}_${it.itemId}" }
             latestOnStateChange(s.copy(folders = folders, placements = nextPlacements))
         }
     }
@@ -336,11 +353,13 @@ fun LauncherScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .windowInsetsPadding(WindowInsets.systemBars)
-                .pointerInput(Unit) {
-                    detectTapGestures(
-                        onLongPress = { isEditMode = true }
-                    )
-                }
+                .then(
+                    if (dragOverlay == null) {
+                        Modifier.pointerInput(Unit) {
+                            detectTapGestures(onLongPress = { isEditMode = true })
+                        }
+                    } else Modifier
+                )
         ) {
             if (isEditMode) {
                 Row(
@@ -379,7 +398,10 @@ fun LauncherScreen(
                     }
                     Spacer(Modifier.weight(1f))
                     Button(
-                        onClick = { isEditMode = false },
+                        onClick = {
+                            clearDragState()
+                            isEditMode = false
+                        },
                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
                         shape = RoundedCornerShape(20.dp)
                     ) {
@@ -494,17 +516,11 @@ fun LauncherScreen(
                                                 }
                                             }
                                             dragDelta = Offset.Zero
-                                            dragOverlay = null
-                                            isHoveringDock = false
-                                            folderTargetId = null
-                                            edgeTurnDir = 0
+                                            clearDragState()
                                         },
                                         onDragCancel = {
                                             dragDelta = Offset.Zero
-                                            dragOverlay = null
-                                            isHoveringDock = false
-                                            folderTargetId = null
-                                            edgeTurnDir = 0
+                                            clearDragState()
                                         },
                                         onDrag = { change, amount ->
                                             change.consume()
@@ -672,14 +688,10 @@ fun LauncherScreen(
                                                 )
                                             )
                                         }
-                                        dragOverlay = null
-                                        isHoveringDock = false
-                                        edgeTurnDir = 0
+                                        clearDragState()
                                     },
                                     onDragCancel = {
-                                        dragOverlay = null
-                                        isHoveringDock = false
-                                        edgeTurnDir = 0
+                                        clearDragState()
                                     },
                                     onDrag = { change, amount ->
                                         change.consume()
@@ -865,7 +877,12 @@ fun LauncherScreen(
                                             newFolders[fId] = folder.copy(appIds = remaining)
                                         }
                                         newPlacements.add(PlacedItem(aId, false, pagerState.currentPage, outX, outY))
-                                        latestOnStateChange(s.copy(folders = newFolders, placements = newPlacements))
+                                        latestOnStateChange(
+                                            s.copy(
+                                                folders = newFolders,
+                                                placements = newPlacements.distinctBy { "${it.isFolder}_${it.itemId}" }
+                                            )
+                                        )
                                     }) {
                                         Text("↗ Ra ngoài", fontSize = 11.sp)
                                     }
@@ -906,7 +923,8 @@ fun LauncherScreen(
                         dockAppIds = nextDock,
                         removedAppIds = s.removedAppIds.filterNot { it == appId },
                         placements = if (appId in nextDock) s.placements else {
-                            s.placements + PlacedItem(appId, false, pagerState.currentPage, 0.1f, 0.1f)
+                            (s.placements + PlacedItem(appId, false, pagerState.currentPage, 0.1f, 0.1f))
+                                .distinctBy { "${it.isFolder}_${it.itemId}" }
                         }
                     )
                 )
@@ -954,7 +972,7 @@ private fun AppIconTile(
 
     Column(
         modifier = Modifier
-            .width(72.dp)
+            .width(74.dp)
             .pointerInput(app.id) {
                 detectTapGestures(onTap = { onClick() }, onLongPress = { onLongClick() })
             },
@@ -1033,7 +1051,7 @@ private fun FolderTile(
 
     Column(
         modifier = Modifier
-            .width(72.dp)
+            .width(74.dp)
             .clickable(onClick = onClick),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
@@ -1075,6 +1093,13 @@ private fun FolderTile(
             }
         }
         Spacer(Modifier.height(4.dp))
-        Text(folder.name, color = textColor, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(
+            text = folder.name,
+            color = textColor,
+            fontSize = 11.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center
+        )
     }
 }
