@@ -331,15 +331,14 @@ fun LauncherScreen(
             }
         }
 
-        // 2. Main Foreground Layout
+        // 2. Main Foreground Layout (không tự tắt Edit Mode khi chạm hụt; thoát bằng nút "Xong")
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .windowInsetsPadding(WindowInsets.systemBars)
                 .pointerInput(Unit) {
                     detectTapGestures(
-                        onLongPress = { isEditMode = true },
-                        onTap = { if (isEditMode) isEditMode = false }
+                        onLongPress = { isEditMode = true }
                     )
                 }
         ) {
@@ -426,6 +425,7 @@ fun LauncherScreen(
 
                         Box(
                             modifier = Modifier
+                                .zIndex(if (isDraggingThis) 20f else 1f)
                                 .offset { IntOffset(pxX.roundToInt(), pxY.roundToInt()) }
                                 .onGloballyPositioned { itemBoundsMap[placed.itemId] = it.boundsInRoot() }
                                 .graphicsLayer {
@@ -436,9 +436,17 @@ fun LauncherScreen(
                                 }
                                 .pointerInput(placed.itemId, isEditMode, canvasW, canvasH) {
                                     detectDragGestures(
-                                        onDragStart = { _ ->
+                                        onDragStart = { touchOffset ->
                                             isEditMode = true
-                                            val startCenter = itemBoundsMap[placed.itemId]?.center ?: Offset.Zero
+                                            val itemRect = itemBoundsMap[placed.itemId]
+                                            val startCenter = if (itemRect != null && itemRect != Rect.Zero) {
+                                                itemRect.topLeft + touchOffset
+                                            } else {
+                                                Offset(
+                                                    rootTopLeft.x + pxX + overlayHalfPx,
+                                                    rootTopLeft.y + pxY + overlayHalfPx
+                                                )
+                                            }
                                             dragDelta = Offset.Zero
                                             dragCenterRoot = startCenter
                                             dragOverlay = DragOverlayState(
@@ -615,6 +623,7 @@ fun LauncherScreen(
 
                     Box(
                         modifier = Modifier
+                            .zIndex(if (isDraggingThis) 20f else 1f)
                             .onGloballyPositioned { dockItemCenter = it.boundsInRoot().center }
                             .graphicsLayer {
                                 rotationZ = if (isEditMode) jiggle else 0f
