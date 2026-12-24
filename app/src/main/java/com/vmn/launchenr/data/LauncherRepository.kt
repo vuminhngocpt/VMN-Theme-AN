@@ -11,16 +11,64 @@ import android.util.LruCache
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import com.vmn.launchenr.model.*
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.concurrent.ConcurrentHashMap
 
 object AppIconCache {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val cache = object : LruCache<String, ImageBitmap>(180) {}
+    private val loadingPackages = ConcurrentHashMap.newKeySet<String>()
+    private val listeners = ConcurrentHashMap<String, MutableSet<(ImageBitmap?) -> Unit>>()
 
     fun getIcon(context: Context, packageName: String?): ImageBitmap? {
         if (packageName.isNullOrBlank()) return null
         cache.get(packageName)?.let { return it }
 
+        if (loadingPackages.add(packageName)) {
+            val appContext = context.applicationContext
+            scope.launch {
+                val bitmap = decodeIcon(appContext, packageName)
+                if (bitmap != null) {
+                    cache.put(packageName, bitmap)
+                }
+                loadingPackages.remove(packageName)
+
+                val callbacks = listeners.remove(packageName).orEmpty()
+                withContext(Dispatchers.Main) {
+                    callbacks.forEach { it(bitmap) }
+                }
+            }
+        }
+        return null
+    }
+
+    fun registerListener(packageName: String?, onLoaded: (ImageBitmap?) -> Unit) {
+        if (packageName.isNullOrBlank()) return
+        cache.get(packageName)?.let {
+            onLoaded(it)
+            return
+        }
+        listeners.computeIfAbsent(packageName) { ConcurrentHashMap.newKeySet() }.add(onLoaded)
+    }
+
+    fun unregisterListener(packageName: String?, onLoaded: (ImageBitmap?) -> Unit) {
+        if (packageName.isNullOrBlank()) return
+        listeners[packageName]?.remove(onLoaded)
+    }
+
+    fun clear() {
+        cache.evictAll()
+        listeners.clear()
+        loadingPackages.clear()
+    }
+
+    private fun decodeIcon(context: Context, packageName: String): ImageBitmap? {
         val pm = context.packageManager
         val drawable: Drawable = runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -45,13 +93,7 @@ object AppIconCache {
             }.getOrNull()
         } ?: return null
 
-        val bitmap = drawableToBitmap(drawable).asImageBitmap()
-        cache.put(packageName, bitmap)
-        return bitmap
-    }
-
-    fun clear() {
-        cache.evictAll()
+        return drawableToBitmap(drawable).asImageBitmap()
     }
 
     private fun drawableToBitmap(drawable: Drawable): Bitmap {
