@@ -112,6 +112,7 @@ fun LauncherScreen(
     val overlayHalfPx = with(density) { 36.dp.toPx() }
     val tileWPx = with(density) { 74.dp.toPx() }
     val tileHPx = with(density) { 102.dp.toPx() }
+    val horizontalPadPx = with(density) { 8.dp.toPx() }
     val iconCenterOffsetYPx = with(density) { 31.dp.toPx() }
     val edgeZonePx = with(density) { 36.dp.toPx() }
     val mergeRadiusPx = with(density) { 34.dp.toPx() }
@@ -146,6 +147,8 @@ fun LauncherScreen(
 
     LaunchedEffect(pagerState.currentPage) {
         clearDragState()
+        val current = pagerState.currentPage
+        itemBoundsMap.keys.removeAll { key -> !key.startsWith("${current}_") }
     }
 
     LaunchedEffect(isEditMode) {
@@ -323,13 +326,15 @@ fun LauncherScreen(
                 name = "Thư mục",
                 appIds = listOf(targetPlaced.itemId, draggedAppId).distinct()
             )
+            val safeX = targetPlaced.normX.coerceIn(0.04f, 0.88f)
+            val safeY = targetPlaced.normY.coerceIn(0.04f, 0.88f)
             val nextPlacements = (withoutDragged.filterNot { !it.isFolder && it.itemId == targetPlaced.itemId } +
                 PlacedItem(
                     itemId = folderId,
                     isFolder = true,
                     pageIndex = pageIndex,
-                    normX = targetPlaced.normX,
-                    normY = targetPlaced.normY
+                    normX = safeX,
+                    normY = safeY
                 )).distinctBy { "${it.isFolder}_${it.itemId}" }
             latestOnStateChange(s.copy(folders = folders, placements = nextPlacements))
         }
@@ -349,7 +354,10 @@ fun LauncherScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .blur(state.prefs.wallpaperBlurDp.dp)
+                .then(
+                    if (state.prefs.wallpaperBlurDp > 0) Modifier.blur(state.prefs.wallpaperBlurDp.dp)
+                    else Modifier
+                )
                 .background(
                     Brush.verticalGradient(
                         listOf(
@@ -454,7 +462,11 @@ fun LauncherScreen(
                         modifier = Modifier
                             .fillMaxSize()
                             .padding(horizontal = 8.dp)
-                            .onGloballyPositioned { canvasTopLeft = it.boundsInRoot().topLeft }
+                            .onGloballyPositioned { coords ->
+                                if (pageIndex == pagerState.currentPage) {
+                                    canvasTopLeft = coords.boundsInRoot().topLeft
+                                }
+                            }
                     ) {
                         val canvasW = constraints.maxWidth.toFloat()
                         val canvasH = constraints.maxHeight.toFloat()
@@ -705,7 +717,7 @@ fun LauncherScreen(
                                     onDragEnd = {
                                         val s = latestState
                                         val origin = latestCanvasTopLeft
-                                        val pMaxX = maxOf(1f, latestPagerBounds.width - tileWPx)
+                                        val pMaxX = maxOf(1f, latestPagerBounds.width - horizontalPadPx * 2f - tileWPx)
                                         val pMaxY = maxOf(1f, latestPagerBounds.height - tileHPx)
                                         val center = dockStartCenter + dockDragDelta
                                         dockDragDelta = Offset.Zero
