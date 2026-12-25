@@ -10,7 +10,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -98,6 +97,7 @@ fun LauncherScreen(
 
     var rootTopLeft by remember { mutableStateOf(Offset.Zero) }
     var canvasTopLeft by remember { mutableStateOf(Offset.Zero) }
+    var canvasBounds by remember { mutableStateOf(Rect.Zero) }
     var dockBounds by remember { mutableStateOf(Rect.Zero) }
     var pagerBounds by remember { mutableStateOf(Rect.Zero) }
     var dragOverlay by remember { mutableStateOf<DragOverlayState?>(null) }
@@ -108,11 +108,11 @@ fun LauncherScreen(
     val latestDockBounds by rememberUpdatedState(dockBounds)
     val latestPagerBounds by rememberUpdatedState(pagerBounds)
     val latestCanvasTopLeft by rememberUpdatedState(canvasTopLeft)
+    val latestCanvasBounds by rememberUpdatedState(canvasBounds)
 
     val overlayHalfPx = with(density) { 36.dp.toPx() }
     val tileWPx = with(density) { 74.dp.toPx() }
     val tileHPx = with(density) { 102.dp.toPx() }
-    val horizontalPadPx = with(density) { 8.dp.toPx() }
     val iconCenterOffsetYPx = with(density) { 31.dp.toPx() }
     val edgeZonePx = with(density) { 36.dp.toPx() }
     val mergeRadiusPx = with(density) { 34.dp.toPx() }
@@ -133,6 +133,10 @@ fun LauncherScreen(
     fun isNearTarget(center: Offset, rect: Rect): Boolean {
         val targetCenterY = rect.top + iconCenterOffsetYPx
         return hypot(center.x - rect.center.x, center.y - targetCenterY) < mergeRadiusPx
+    }
+
+    LaunchedEffect(Unit) {
+        clearDragState()
     }
 
     DisposableEffect(Unit) {
@@ -386,18 +390,11 @@ fun LauncherScreen(
             }
         }
 
-        // 2. Main Foreground Layout
+        // 2. Main Foreground Layout (không gắn detectTapGestures ở đây để nhường toàn bộ vuốt ngang cho HorizontalPager)
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .windowInsetsPadding(WindowInsets.systemBars)
-                .then(
-                    if (!isEditMode && dragOverlay == null && !isPagerScrolling) {
-                        Modifier.pointerInput(Unit) {
-                            detectTapGestures(onLongPress = { isEditMode = true })
-                        }
-                    } else Modifier
-                )
         ) {
             if (isEditMode) {
                 Row(
@@ -453,7 +450,12 @@ fun LauncherScreen(
             // 3. Horizontal Pager with Free-Form (x, y) Coordinate Canvas
             HorizontalPager(
                 state = pagerState,
-                userScrollEnabled = dragOverlay == null && !isHoveringDock,
+                beyondViewportPageCount = 1,
+                userScrollEnabled = dragOverlay == null &&
+                    !isHoveringDock &&
+                    openFolderId == null &&
+                    !showSettings &&
+                    !showAddApp,
                 contentPadding = PaddingValues(0.dp),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -465,8 +467,10 @@ fun LauncherScreen(
                         .fillMaxSize()
                         .padding(horizontal = 8.dp)
                         .onGloballyPositioned { coords ->
-                            if (pageIndex == pagerState.currentPage && !pagerState.isScrollInProgress) {
-                                canvasTopLeft = coords.boundsInRoot().topLeft
+                            if (pageIndex == pagerState.currentPage) {
+                                val rect = coords.boundsInRoot()
+                                canvasBounds = rect
+                                canvasTopLeft = rect.topLeft
                             }
                         }
                 ) {
@@ -728,9 +732,16 @@ fun LauncherScreen(
                                 },
                                 onDragEnd = {
                                     val s = latestState
-                                    val origin = latestCanvasTopLeft
-                                    val pMaxX = maxOf(1f, latestPagerBounds.width - horizontalPadPx * 2f - tileWPx)
-                                    val pMaxY = maxOf(1f, latestPagerBounds.height - tileHPx)
+                                    val cBounds = latestCanvasBounds
+                                    val origin = if (cBounds != Rect.Zero) cBounds.topLeft else latestCanvasTopLeft
+                                    val pMaxX = maxOf(
+                                        1f,
+                                        (if (cBounds != Rect.Zero) cBounds.width else latestPagerBounds.width) - tileWPx
+                                    )
+                                    val pMaxY = maxOf(
+                                        1f,
+                                        (if (cBounds != Rect.Zero) cBounds.height else latestPagerBounds.height) - tileHPx
+                                    )
                                     val center = dockStartCenter + dockDragDelta
                                     dockDragDelta = Offset.Zero
                                     if (checkOverDock(center)) {
