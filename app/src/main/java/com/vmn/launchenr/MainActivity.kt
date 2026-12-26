@@ -1,14 +1,18 @@
 package com.vmn.launchenr
 
+import android.content.Intent
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.view.WindowManager
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.*
 import com.vmn.launchenr.data.LauncherRepository
 import com.vmn.launchenr.model.RefreshMode
+import com.vmn.launchenr.service.RecentsAccessibilityService
 import com.vmn.launchenr.ui.LauncherScreen
 import com.vmn.launchenr.ui.theme.VMNLaunchenrTheme
 
@@ -38,9 +42,29 @@ class MainActivity : ComponentActivity() {
                     onResetDefault = {
                         val fresh = repository.resetToDefault()
                         state = fresh
+                    },
+                    onOpenRecents = {
+                        openSystemRecentsOrSettings()
                     }
                 )
             }
+        }
+    }
+
+    private fun openSystemRecentsOrSettings() {
+        if (RecentsAccessibilityService.openRecents()) return
+
+        Toast.makeText(
+            this,
+            "Hãy bật Trợ năng cho VMN Launchenr để vuốt mở Đa nhiệm",
+            Toast.LENGTH_SHORT
+        ).show()
+
+        runCatching {
+            startActivity(
+                Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
         }
     }
 
