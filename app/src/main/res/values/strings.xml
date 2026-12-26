@@ -1,3 +1,4 @@
 <resources>
     <string name="app_name">VMN Launchenr</string>
+    <string name="recents_service_description">Cho phép vuốt mở màn hình Đa nhiệm hệ thống.</string>
 </resources>
