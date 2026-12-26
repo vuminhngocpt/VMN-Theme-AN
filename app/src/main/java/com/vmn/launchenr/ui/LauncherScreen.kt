@@ -27,6 +27,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -110,12 +111,11 @@ fun LauncherScreen(
     val latestCanvasTopLeft by rememberUpdatedState(canvasTopLeft)
     val latestCanvasBounds by rememberUpdatedState(canvasBounds)
 
-    val overlayHalfPx = with(density) { 36.dp.toPx() }
     val tileWPx = with(density) { 74.dp.toPx() }
     val tileHPx = with(density) { 102.dp.toPx() }
     val iconCenterOffsetYPx = with(density) { 31.dp.toPx() }
     val edgeZonePx = with(density) { 36.dp.toPx() }
-    val mergeRadiusPx = with(density) { 34.dp.toPx() }
+    val mergeRadiusPx = with(density) { 30.dp.toPx() }
     val dockHitTopPx = with(density) { 64.dp.toPx() }
     val dockHitSidePx = with(density) { 22.dp.toPx() }
     val dockHitBottomPx = with(density) { 24.dp.toPx() }
@@ -390,7 +390,7 @@ fun LauncherScreen(
             }
         }
 
-        // 2. Main Foreground Layout (không gắn detectTapGestures ở đây để nhường toàn bộ vuốt ngang cho HorizontalPager)
+        // 2. Main Foreground Layout
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -551,10 +551,14 @@ fun LauncherScreen(
                                                 else -> {
                                                     val cBounds = latestCanvasBounds
                                                     val origin = if (cBounds != Rect.Zero) cBounds.topLeft else latestCanvasTopLeft
-                                                    val localLeft = (center.x - origin.x - tileWPx / 2f).coerceIn(0f, maxX)
-                                                    val localTop = (center.y - origin.y - iconCenterOffsetYPx).coerceIn(0f, maxY)
-                                                    val relX = if (maxX > 0f) (localLeft / maxX).coerceIn(0.02f, 0.80f) else 0.02f
-                                                    val relY = if (maxY > 0f) (localTop / maxY).coerceIn(0.02f, 0.82f) else 0.02f
+                                                    val effectiveW = if (cBounds != Rect.Zero) cBounds.width else canvasW
+                                                    val effectiveH = if (cBounds != Rect.Zero) cBounds.height else canvasH
+                                                    val safeMaxX = maxOf(0f, effectiveW - tileWPx)
+                                                    val safeMaxY = maxOf(0f, effectiveH - tileHPx)
+                                                    val localLeft = (center.x - origin.x - tileWPx / 2f).coerceIn(0f, safeMaxX)
+                                                    val localTop = (center.y - origin.y - iconCenterOffsetYPx).coerceIn(0f, safeMaxY)
+                                                    val relX = if (safeMaxX > 0f) (localLeft / safeMaxX).coerceIn(0.02f, 0.80f) else 0.02f
+                                                    val relY = if (safeMaxY > 0f) (localTop / safeMaxY).coerceIn(0.02f, 0.82f) else 0.02f
                                                     val updated = s.placements.map {
                                                         if (it.itemId == placed.itemId && it.isFolder == placed.isFolder) {
                                                             it.copy(pageIndex = activePage, normX = relX, normY = relY)
@@ -620,7 +624,7 @@ fun LauncherScreen(
                                         rotationZ = if (isEditMode) jiggle else 0f
                                         scaleX = if (isFolderTarget) 1.15f else 1f
                                         scaleY = if (isFolderTarget) 1.15f else 1f
-                                        alpha = if (isDraggingThis) 0.15f else 1f
+                                        alpha = if (isDraggingThis) 0.08f else 1f
                                     }
                                     .then(dragModifier)
                             ) {
@@ -796,7 +800,7 @@ fun LauncherScreen(
                             .onGloballyPositioned { dockItemCenter = it.boundsInRoot().center }
                             .graphicsLayer {
                                 rotationZ = if (isEditMode) jiggle else 0f
-                                alpha = if (isDraggingThis) 0.15f else 1f
+                                alpha = if (isDraggingThis) 0.08f else 1f
                             }
                             .then(dockDragModifier)
                     ) {
@@ -869,17 +873,18 @@ fun LauncherScreen(
             }
         }
 
-        // Floating Drag Preview Overlay (aligned relative to root Box, DPI-safe)
+        // Floating Drag Preview Overlay (aligned to real tile size & Offscreen compositing)
         dragOverlay?.let { overlay ->
-            val localX = overlay.centerInRoot.x - rootTopLeft.x - overlayHalfPx
-            val localY = overlay.centerInRoot.y - rootTopLeft.y - overlayHalfPx
+            val localX = overlay.centerInRoot.x - rootTopLeft.x - tileWPx / 2f
+            val localY = overlay.centerInRoot.y - rootTopLeft.y - iconCenterOffsetYPx
             Box(
                 modifier = Modifier
                     .zIndex(30f)
                     .offset { IntOffset(localX.roundToInt(), localY.roundToInt()) }
                     .graphicsLayer {
-                        scaleX = 1.15f
-                        scaleY = 1.15f
+                        scaleX = 1.12f
+                        scaleY = 1.12f
+                        compositingStrategy = CompositingStrategy.Offscreen
                     }
             ) {
                 if (overlay.isFolder) {
