@@ -175,7 +175,7 @@ fun LauncherScreen(
                 if (p.itemId == overlay.itemId && p.isFolder == overlay.isFolder) {
                     p.copy(
                         pageIndex = targetPage,
-                        normX = if (edgeTurnDir > 0) 0.04f else 0.78f
+                        normX = if (edgeTurnDir > 0) 0f else 1f
                     )
                 } else p
             }
@@ -331,8 +331,8 @@ fun LauncherScreen(
                 name = "Thư mục",
                 appIds = listOf(targetPlaced.itemId, draggedAppId).distinct()
             )
-            val safeX = targetPlaced.normX.coerceIn(0.02f, 0.80f)
-            val safeY = targetPlaced.normY.coerceIn(0.02f, 0.82f)
+            val safeX = targetPlaced.normX.coerceIn(0f, 1f)
+            val safeY = targetPlaced.normY.coerceIn(0f, 1f)
             val nextPlacements = (withoutDragged.filterNot { !it.isFolder && it.itemId == targetPlaced.itemId } +
                 PlacedItem(
                     itemId = folderId,
@@ -465,7 +465,7 @@ fun LauncherScreen(
                 BoxWithConstraints(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(horizontal = 8.dp)
+                        .padding(horizontal = 16.dp)
                         .onGloballyPositioned { coords ->
                             if (pageIndex == pagerState.currentPage) {
                                 val rect = coords.boundsInRoot()
@@ -557,8 +557,8 @@ fun LauncherScreen(
                                                     val safeMaxY = maxOf(0f, effectiveH - tileHPx)
                                                     val localLeft = (center.x - origin.x - tileWPx / 2f).coerceIn(0f, safeMaxX)
                                                     val localTop = (center.y - origin.y - iconCenterOffsetYPx).coerceIn(0f, safeMaxY)
-                                                    val relX = if (safeMaxX > 0f) (localLeft / safeMaxX).coerceIn(0.02f, 0.80f) else 0.02f
-                                                    val relY = if (safeMaxY > 0f) (localTop / safeMaxY).coerceIn(0.02f, 0.82f) else 0.02f
+                                                    val relX = if (safeMaxX > 0f) (localLeft / safeMaxX).coerceIn(0f, 1f) else 0f
+                                                    val relY = if (safeMaxY > 0f) (localTop / safeMaxY).coerceIn(0f, 1f) else 0f
                                                     val updated = s.placements.map {
                                                         if (it.itemId == placed.itemId && it.isFolder == placed.isFolder) {
                                                             it.copy(pageIndex = activePage, normX = relX, normY = relY)
@@ -755,8 +755,8 @@ fun LauncherScreen(
                                         dropIntoDock(appId, true, center, pagerState.currentPage)
                                     } else {
                                         val newDock = s.dockAppIds.filterNot { it == appId }
-                                        val relX = ((center.x - origin.x - tileWPx / 2f) / pMaxX).coerceIn(0.02f, 0.80f)
-                                        val relY = ((center.y - origin.y - iconCenterOffsetYPx) / pMaxY).coerceIn(0.02f, 0.82f)
+                                        val relX = ((center.x - origin.x - tileWPx / 2f) / pMaxX).coerceIn(0f, 1f)
+                                        val relY = ((center.y - origin.y - iconCenterOffsetYPx) / pMaxY).coerceIn(0f, 1f)
                                         val promoted = PlacedItem(
                                             itemId = appId,
                                             isFolder = false,
@@ -970,8 +970,8 @@ fun LauncherScreen(
                                         val newFolders = s.folders.toMutableMap()
                                         var newPlacements = s.placements.toMutableList()
                                         val slotIdx = remaining.size
-                                        val outX = (0.12f + (slotIdx % 3) * 0.25f).coerceIn(0.04f, 0.76f)
-                                        val outY = (0.18f + (slotIdx / 3) * 0.22f).coerceIn(0.06f, 0.74f)
+                                        val outX = (0.12f + (slotIdx % 3) * 0.25f).coerceIn(0f, 1f)
+                                        val outY = (0.18f + (slotIdx / 3) * 0.22f).coerceIn(0f, 1f)
                                         if (remaining.size <= 1) {
                                             newFolders.remove(fId)
                                             newPlacements = newPlacements.filterNot { it.itemId == fId }.toMutableList()
