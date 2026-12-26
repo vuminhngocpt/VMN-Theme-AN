@@ -164,8 +164,8 @@ class LauncherRepository(private val context: Context) {
             .map { placed ->
                 placed.copy(
                     pageIndex = placed.pageIndex.coerceIn(0, maxOf(0, state.pageCount - 1)),
-                    normX = placed.normX.coerceIn(0.02f, 0.80f),
-                    normY = placed.normY.coerceIn(0.02f, 0.82f)
+                    normX = placed.normX.coerceIn(0f, 1f),
+                    normY = placed.normY.coerceIn(0f, 1f)
                 )
             }
 
@@ -236,8 +236,8 @@ class LauncherRepository(private val context: Context) {
                             itemId = app.id,
                             isFolder = false,
                             pageIndex = pageIdx,
-                            normX = (0.06f + col * 0.235f).coerceIn(0.02f, 0.80f),
-                            normY = (0.05f + row * 0.22f).coerceIn(0.02f, 0.82f)
+                            normX = (col / 3f).coerceIn(0f, 1f),
+                            normY = (row / 2f).coerceIn(0f, 1f)
                         )
                     )
                     addedCount++
@@ -254,8 +254,8 @@ class LauncherRepository(private val context: Context) {
                         itemId = app.id,
                         isFolder = false,
                         pageIndex = pageCount - 1,
-                        normX = 0.06f,
-                        normY = 0.05f
+                        normX = 0f,
+                        normY = 0f
                     )
                 )
             }
@@ -352,15 +352,15 @@ class LauncherRepository(private val context: Context) {
             val slot = index % perPage
             val col = slot % cols
             val row = slot / cols
-            val nx = 0.06f + col * 0.235f
-            val ny = 0.05f + row * 0.22f
+            val nx = (col / (cols - 1f)).coerceIn(0f, 1f)
+            val ny = (row / 2f).coerceIn(0f, 1f)
             placements.add(
                 PlacedItem(
                     itemId = app.id,
                     isFolder = false,
                     pageIndex = page,
-                    normX = nx.coerceIn(0.02f, 0.78f),
-                    normY = ny.coerceIn(0.02f, 0.80f)
+                    normX = nx,
+                    normY = ny
                 )
             )
         }
