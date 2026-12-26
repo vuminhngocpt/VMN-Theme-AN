@@ -175,7 +175,7 @@ fun LauncherScreen(
                 if (p.itemId == overlay.itemId && p.isFolder == overlay.isFolder) {
                     p.copy(
                         pageIndex = targetPage,
-                        normX = if (edgeTurnDir > 0) 0.04f else 0.92f
+                        normX = if (edgeTurnDir > 0) 0.04f else 0.78f
                     )
                 } else p
             }
@@ -331,8 +331,8 @@ fun LauncherScreen(
                 name = "Thư mục",
                 appIds = listOf(targetPlaced.itemId, draggedAppId).distinct()
             )
-            val safeX = targetPlaced.normX.coerceIn(0.04f, 0.88f)
-            val safeY = targetPlaced.normY.coerceIn(0.04f, 0.88f)
+            val safeX = targetPlaced.normX.coerceIn(0.02f, 0.80f)
+            val safeY = targetPlaced.normY.coerceIn(0.02f, 0.82f)
             val nextPlacements = (withoutDragged.filterNot { !it.isFolder && it.itemId == targetPlaced.itemId } +
                 PlacedItem(
                     itemId = folderId,
@@ -496,6 +496,7 @@ fun LauncherScreen(
                             val pxY = (baseY + totalDragDelta.y).coerceIn(0f, maxY)
 
                             val isDraggingThis = dragOverlay?.itemId == placed.itemId &&
+                                dragOverlay?.isFolder == placed.isFolder &&
                                 dragOverlay?.sourcePageIndex == pageIndex &&
                                 !dragOverlay!!.fromDock
                             val isFolderTarget = folderTargetId == placed.itemId
@@ -505,7 +506,8 @@ fun LauncherScreen(
                                     detectDragGestures(
                                         onDragStart = { _ ->
                                             if (pagerState.isScrollInProgress) return@detectDragGestures
-                                            val origin = latestCanvasTopLeft
+                                            val cBounds = latestCanvasBounds
+                                            val origin = if (cBounds != Rect.Zero) cBounds.topLeft else latestCanvasTopLeft
                                             val startCenter = Offset(
                                                 origin.x + baseX + tileWPx / 2f,
                                                 origin.y + baseY + iconCenterOffsetYPx
@@ -547,11 +549,12 @@ fun LauncherScreen(
                                                     }
                                                 }
                                                 else -> {
-                                                    val origin = latestCanvasTopLeft
+                                                    val cBounds = latestCanvasBounds
+                                                    val origin = if (cBounds != Rect.Zero) cBounds.topLeft else latestCanvasTopLeft
                                                     val localLeft = (center.x - origin.x - tileWPx / 2f).coerceIn(0f, maxX)
                                                     val localTop = (center.y - origin.y - iconCenterOffsetYPx).coerceIn(0f, maxY)
-                                                    val relX = if (maxX > 0f) (localLeft / maxX).coerceIn(0f, 1f) else 0f
-                                                    val relY = if (maxY > 0f) (localTop / maxY).coerceIn(0f, 1f) else 0f
+                                                    val relX = if (maxX > 0f) (localLeft / maxX).coerceIn(0.02f, 0.80f) else 0.02f
+                                                    val relY = if (maxY > 0f) (localTop / maxY).coerceIn(0.02f, 0.82f) else 0.02f
                                                     val updated = s.placements.map {
                                                         if (it.itemId == placed.itemId && it.isFolder == placed.isFolder) {
                                                             it.copy(pageIndex = activePage, normX = relX, normY = relY)
@@ -748,8 +751,8 @@ fun LauncherScreen(
                                         dropIntoDock(appId, true, center, pagerState.currentPage)
                                     } else {
                                         val newDock = s.dockAppIds.filterNot { it == appId }
-                                        val relX = ((center.x - origin.x - tileWPx / 2f) / pMaxX).coerceIn(0f, 1f)
-                                        val relY = ((center.y - origin.y - iconCenterOffsetYPx) / pMaxY).coerceIn(0f, 1f)
+                                        val relX = ((center.x - origin.x - tileWPx / 2f) / pMaxX).coerceIn(0.02f, 0.80f)
+                                        val relY = ((center.y - origin.y - iconCenterOffsetYPx) / pMaxY).coerceIn(0.02f, 0.82f)
                                         val promoted = PlacedItem(
                                             itemId = appId,
                                             isFolder = false,
