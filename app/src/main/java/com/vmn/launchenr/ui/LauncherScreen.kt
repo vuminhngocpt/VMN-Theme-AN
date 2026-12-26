@@ -10,6 +10,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -82,7 +83,8 @@ private fun isOverDock(
 fun LauncherScreen(
     state: LauncherState,
     onStateChange: (LauncherState) -> Unit,
-    onResetDefault: () -> Unit
+    onResetDefault: () -> Unit,
+    onOpenRecents: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
@@ -90,6 +92,7 @@ fun LauncherScreen(
 
     val latestState by rememberUpdatedState(state)
     val latestOnStateChange by rememberUpdatedState(onStateChange)
+    val latestOnOpenRecents by rememberUpdatedState(onOpenRecents)
 
     var isEditMode by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
@@ -119,6 +122,7 @@ fun LauncherScreen(
     val dockHitTopPx = with(density) { 64.dp.toPx() }
     val dockHitSidePx = with(density) { 22.dp.toPx() }
     val dockHitBottomPx = with(density) { 24.dp.toPx() }
+    val recentsSwipeThresholdPx = with(density) { 44.dp.toPx() }
 
     val pagerState = rememberPagerState(pageCount = { maxOf(1, state.pageCount) })
     val itemBoundsMap = remember { mutableStateMapOf<String, Rect>() }
@@ -676,11 +680,34 @@ fun LauncherScreen(
                 }
             }
 
-            // 4. Page Indicator Dots
+            // 4. Page Indicator Dots + Swipe Up Gesture for Recents
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(vertical = 8.dp),
+                    .padding(vertical = 10.dp)
+                    .pointerInput(isEditMode, dragOverlay) {
+                        if (isEditMode || dragOverlay != null) return@pointerInput
+                        var accumulatedUp = 0f
+                        var triggered = false
+                        detectVerticalDragGestures(
+                            onDragStart = {
+                                accumulatedUp = 0f
+                                triggered = false
+                            },
+                            onVerticalDrag = { change, dragAmount ->
+                                if (dragAmount < 0f) {
+                                    accumulatedUp += -dragAmount
+                                    if (!triggered && accumulatedUp >= recentsSwipeThresholdPx) {
+                                        triggered = true
+                                        change.consume()
+                                        latestOnOpenRecents()
+                                    }
+                                }
+                            },
+                            onDragEnd = { accumulatedUp = 0f },
+                            onDragCancel = { accumulatedUp = 0f }
+                        )
+                    },
                 horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically
             ) {
