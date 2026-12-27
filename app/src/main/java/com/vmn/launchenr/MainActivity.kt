@@ -10,6 +10,9 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.*
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import com.vmn.launchenr.data.LauncherRepository
 import com.vmn.launchenr.model.RefreshMode
 import com.vmn.launchenr.service.RecentsAccessibilityService
@@ -30,6 +33,10 @@ class MainActivity : ComponentActivity() {
 
             LaunchedEffect(state.prefs.refreshMode) {
                 applyRefreshRate(state.prefs.refreshMode)
+            }
+
+            LaunchedEffect(state.prefs.fullScreenMode) {
+                applyFullScreenMode(state.prefs.fullScreenMode)
             }
 
             VMNLaunchenrTheme(mode = state.prefs.themeMode) {
@@ -65,6 +72,17 @@ class MainActivity : ComponentActivity() {
                 Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             )
+        }
+    }
+
+    private fun applyFullScreenMode(enabled: Boolean) {
+        val controller = WindowCompat.getInsetsController(window, window.decorView)
+        controller.systemBarsBehavior =
+            WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        if (enabled) {
+            controller.hide(WindowInsetsCompat.Type.systemBars())
+        } else {
+            controller.show(WindowInsetsCompat.Type.systemBars())
         }
     }
 
