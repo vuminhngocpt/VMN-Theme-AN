@@ -24,7 +24,7 @@ import java.util.concurrent.ConcurrentHashMap
 
 object AppIconCache {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val cache = object : LruCache<String, ImageBitmap>(180) {}
+    private val cache = object : LruCache<String, ImageBitmap>(120) {}
     private val loadingPackages = ConcurrentHashMap.newKeySet<String>()
     private val listeners = ConcurrentHashMap<String, MutableSet<(ImageBitmap?) -> Unit>>()
 
@@ -95,7 +95,7 @@ object AppIconCache {
             }.getOrNull()
         } ?: return null
 
-        return drawableToBitmap(drawable).asImageBitmap()
+        return runCatching { drawableToBitmap(drawable).asImageBitmap() }.getOrNull()
     }
 
     private fun drawableToBitmap(drawable: Drawable): Bitmap {
@@ -452,6 +452,7 @@ class LauncherRepository(private val context: Context) {
             put("themeMode", state.prefs.themeMode.name)
             put("refreshMode", state.prefs.refreshMode.name)
             put("showFps", state.prefs.showFps)
+            put("fullScreenMode", state.prefs.fullScreenMode)
             put("wallpaperPresetId", state.prefs.wallpaperPresetId)
             put("customWallpaperUri", state.prefs.customWallpaperUri ?: "")
             put("wallpaperBlurDp", state.prefs.wallpaperBlurDp.toDouble())
@@ -505,6 +506,7 @@ class LauncherRepository(private val context: Context) {
             themeMode = runCatching { ThemeMode.valueOf(pObj.optString("themeMode", "DARK")) }.getOrDefault(ThemeMode.DARK),
             refreshMode = runCatching { RefreshMode.valueOf(pObj.optString("refreshMode", "AUTO")) }.getOrDefault(RefreshMode.AUTO),
             showFps = pObj.optBoolean("showFps", false),
+            fullScreenMode = pObj.optBoolean("fullScreenMode", false),
             wallpaperPresetId = pObj.optString("wallpaperPresetId", "obsidian"),
             customWallpaperUri = pObj.optString("customWallpaperUri", "").ifBlank { null },
             wallpaperBlurDp = pObj.optDouble("wallpaperBlurDp", 8.0).toFloat()
