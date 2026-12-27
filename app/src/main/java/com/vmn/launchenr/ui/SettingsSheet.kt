@@ -7,6 +7,10 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -18,6 +22,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.vmn.launchenr.model.*
 
 @Composable
@@ -29,108 +34,315 @@ fun SettingsSheet(
     onResetDefault: () -> Unit
 ) {
     val prefs = state.prefs
-    Dialog(onDismissRequest = onDismiss) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(28.dp))
-                .background(MaterialTheme.colorScheme.surface)
-                .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(28.dp))
-                .padding(20.dp)
-                .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+    val isLight = prefs.themeMode == ThemeMode.LIGHT
+
+    val backgroundColor = if (isLight) Color(0xFFF6F8FC) else Color(0xFF121620)
+    val cardColor = if (isLight) Color.White else Color(0xFF1C2230)
+    val borderColor = if (isLight) Color(0xFFE2E8F0) else Color.White.copy(alpha = 0.12f)
+    val textColor = if (isLight) Color(0xFF0F172A) else Color(0xFFF8FAFC)
+    val mutedColor = textColor.copy(alpha = 0.68f)
+    val accentColor = MaterialTheme.colorScheme.primary
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
+    ) {
+        Surface(
+            modifier = Modifier.fillMaxSize(),
+            color = backgroundColor
         ) {
-            Text("Cài đặt VMN Launchenr", fontSize = 19.sp, fontWeight = FontWeight.Bold)
-
-            // Theme Mode
-            Text("Giao diện", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                ThemeMode.entries.forEach { mode ->
-                    FilterChip(
-                        selected = prefs.themeMode == mode,
-                        onClick = { onUpdatePrefs(prefs.copy(themeMode = mode)) },
-                        label = { Text(mode.label) }
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+            ) {
+                // Header
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "Cài đặt VMN Launchenr",
+                        color = textColor,
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.Bold
                     )
-                }
-            }
-
-            // Refresh Rate
-            Text("Tần số quét & Chuyển động", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                RefreshMode.entries.forEach { mode ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(
-                                if (prefs.refreshMode == mode) MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)
-                                else Color.White.copy(alpha = 0.06f)
-                            )
-                            .clickable { onUpdatePrefs(prefs.copy(refreshMode = mode)) }
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(mode.label, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                        RadioButton(selected = prefs.refreshMode == mode, onClick = { onUpdatePrefs(prefs.copy(refreshMode = mode)) })
+                    IconButton(onClick = onDismiss) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Đóng",
+                            tint = textColor
+                        )
                     }
                 }
-            }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("Hiển thị FPS trực tiếp", fontSize = 14.sp)
-                Switch(checked = prefs.showFps, onCheckedChange = { onUpdatePrefs(prefs.copy(showFps = it)) })
-            }
-
-            // Wallpaper Presets
-            Text("Hình nền Liquid Glass", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-            DEFAULT_WALLPAPER_PRESETS.chunked(3).forEach { row ->
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                    row.forEach { preset ->
-                        val selected = prefs.wallpaperPresetId == preset.id
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(54.dp)
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(Brush.verticalGradient(listOf(Color(preset.startColor), Color(preset.endColor))))
-                                .border(
-                                    width = if (selected) 2.5.dp else 1.dp,
-                                    color = if (selected) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.25f),
-                                    shape = RoundedCornerShape(14.dp)
+                // Nội dung cuộn
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 20.dp, vertical = 6.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
+                    // Theme Mode
+                    Text(
+                        text = "Giao diện",
+                        color = textColor,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 15.sp
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        ThemeMode.entries.forEach { mode ->
+                            val selected = prefs.themeMode == mode
+                            FilterChip(
+                                selected = selected,
+                                onClick = { onUpdatePrefs(prefs.copy(themeMode = mode)) },
+                                label = {
+                                    Text(
+                                        text = mode.label,
+                                        color = if (selected) MaterialTheme.colorScheme.onPrimary else textColor
+                                    )
+                                },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    containerColor = cardColor,
+                                    selectedContainerColor = accentColor
                                 )
-                                .clickable { onUpdatePrefs(prefs.copy(wallpaperPresetId = preset.id)) },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(preset.name.split(" ").first(), color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                            )
                         }
                     }
-                }
-            }
 
-            Text("Độ mờ hậu cảnh: ${prefs.wallpaperBlurDp.toInt()} dp", fontSize = 13.sp)
-            Slider(
-                value = prefs.wallpaperBlurDp,
-                onValueChange = { onUpdatePrefs(prefs.copy(wallpaperBlurDp = it)) },
-                valueRange = 0f..24f
-            )
+                    // Refresh Rate
+                    Text(
+                        text = "Tần số quét & Chuyển động",
+                        color = textColor,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 15.sp
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        RefreshMode.entries.forEach { mode ->
+                            val selected = prefs.refreshMode == mode
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(
+                                        if (selected) accentColor.copy(alpha = 0.18f) else cardColor
+                                    )
+                                    .border(
+                                        width = if (selected) 1.5.dp else 1.dp,
+                                        color = if (selected) accentColor else borderColor,
+                                        shape = RoundedCornerShape(16.dp)
+                                    )
+                                    .clickable { onUpdatePrefs(prefs.copy(refreshMode = mode)) }
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = mode.label,
+                                    color = textColor,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Medium
+                                )
+                                RadioButton(
+                                    selected = selected,
+                                    onClick = { onUpdatePrefs(prefs.copy(refreshMode = mode)) }
+                                )
+                            }
+                        }
+                    }
 
-            // Page & Reset Actions
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                OutlinedButton(onClick = onAddPage, modifier = Modifier.weight(1f)) {
-                    Text("+ Thêm trang")
-                }
-                Button(onClick = onDismiss, modifier = Modifier.weight(1f)) {
-                    Text("Đóng")
-                }
-            }
+                    // Full-screen immersion
+                    SettingSwitchCard(
+                        title = "Toàn màn hình",
+                        subtitle = "Ẩn thanh trạng thái & điều hướng, vuốt mép để mở tạm",
+                        checked = prefs.fullScreenMode,
+                        cardColor = cardColor,
+                        borderColor = borderColor,
+                        textColor = textColor,
+                        mutedColor = mutedColor,
+                        onCheckedChange = { onUpdatePrefs(prefs.copy(fullScreenMode = it)) }
+                    )
 
-            TextButton(onClick = onResetDefault, modifier = Modifier.align(Alignment.CenterHorizontally)) {
-                Text("Khôi phục bố cục mặc định", color = Color(0xFFFF453A))
+                    // FPS Counter
+                    SettingSwitchCard(
+                        title = "Hiển thị FPS trực tiếp",
+                        subtitle = "Hiện bộ đếm khung hình ở góc trên bên phải",
+                        checked = prefs.showFps,
+                        cardColor = cardColor,
+                        borderColor = borderColor,
+                        textColor = textColor,
+                        mutedColor = mutedColor,
+                        onCheckedChange = { onUpdatePrefs(prefs.copy(showFps = it)) }
+                    )
+
+                    // Wallpaper Presets
+                    Text(
+                        text = "Hình nền Liquid Glass",
+                        color = textColor,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 15.sp
+                    )
+                    DEFAULT_WALLPAPER_PRESETS.chunked(3).forEach { row ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            row.forEach { preset ->
+                                val selected = prefs.wallpaperPresetId == preset.id
+                                val isPresetLight = preset.id.equals("pearl", ignoreCase = true)
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(64.dp)
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(
+                                            Brush.verticalGradient(
+                                                listOf(Color(preset.startColor), Color(preset.endColor))
+                                            )
+                                        )
+                                        .border(
+                                            width = if (selected) 2.5.dp else 1.dp,
+                                            color = if (selected) accentColor else Color.White.copy(alpha = 0.25f),
+                                            shape = RoundedCornerShape(16.dp)
+                                        )
+                                        .clickable { onUpdatePrefs(prefs.copy(wallpaperPresetId = preset.id)) }
+                                        .padding(horizontal = 8.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = preset.name.split(" ").first(),
+                                        color = if (isPresetLight) Color(0xFF0F172A) else Color.White,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    if (selected) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Check,
+                                            contentDescription = null,
+                                            tint = if (isPresetLight) Color(0xFF0F172A) else accentColor,
+                                            modifier = Modifier
+                                                .align(Alignment.TopEnd)
+                                                .padding(6.dp)
+                                                .size(15.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Blur slider
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(cardColor)
+                            .border(1.dp, borderColor, RoundedCornerShape(16.dp))
+                            .padding(horizontal = 16.dp, vertical = 14.dp)
+                    ) {
+                        Text(
+                            text = "Độ mờ hậu cảnh: ${prefs.wallpaperBlurDp.toInt()} dp",
+                            color = textColor,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Slider(
+                            value = prefs.wallpaperBlurDp,
+                            onValueChange = { onUpdatePrefs(prefs.copy(wallpaperBlurDp = it)) },
+                            valueRange = 0f..24f
+                        )
+                    }
+
+                    // Reset
+                    OutlinedButton(
+                        onClick = onResetDefault,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp),
+                        shape = RoundedCornerShape(16.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Refresh,
+                            contentDescription = null,
+                            tint = Color(0xFFFF453A),
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text("Khôi phục bố cục mặc định", color = Color(0xFFFF453A))
+                    }
+
+                    Spacer(Modifier.height(6.dp))
+                }
+
+                // Thanh nút đáy cố định
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(backgroundColor)
+                        .border(1.dp, borderColor)
+                        .padding(horizontal = 20.dp, vertical = 14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = onAddPage,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(50.dp),
+                        shape = RoundedCornerShape(18.dp)
+                    ) {
+                        Text("+ Thêm trang", color = textColor, fontWeight = FontWeight.SemiBold)
+                    }
+                    Button(
+                        onClick = onDismiss,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(50.dp),
+                        shape = RoundedCornerShape(18.dp)
+                    ) {
+                        Text("Đóng", fontWeight = FontWeight.Bold)
+                    }
+                }
             }
         }
+    }
+}
+
+@Composable
+private fun SettingSwitchCard(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    cardColor: Color,
+    borderColor: Color,
+    textColor: Color,
+    mutedColor: Color,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(cardColor)
+            .border(1.dp, borderColor, RoundedCornerShape(16.dp))
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(title, color = textColor, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            Text(subtitle, color = mutedColor, fontSize = 12.sp)
+        }
+        Switch(checked = checked, onCheckedChange = onCheckedChange)
     }
 }
