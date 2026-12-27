@@ -1,6 +1,5 @@
 package com.vmn.launchenr.model
 
-import androidx.compose.ui.graphics.Color
 import java.util.UUID
 
 enum class ThemeMode(val label: String) {
@@ -60,6 +59,7 @@ data class LauncherPrefs(
     val themeMode: ThemeMode = ThemeMode.DARK,
     val refreshMode: RefreshMode = RefreshMode.AUTO,
     val showFps: Boolean = false,
+    val fullScreenMode: Boolean = false,
     val wallpaperPresetId: String = "obsidian",
     val customWallpaperUri: String? = null,
     val wallpaperBlurDp: Float = 8f
