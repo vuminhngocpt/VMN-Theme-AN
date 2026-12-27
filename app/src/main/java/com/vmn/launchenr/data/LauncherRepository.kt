@@ -6,7 +6,9 @@ import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.drawable.Drawable
+import android.net.Uri
 import android.os.Build
+import android.provider.ContactsContract
 import android.util.LruCache
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -262,10 +264,7 @@ class LauncherRepository(private val context: Context) {
         }
 
         val dock = if (state.dockAppIds.isEmpty()) {
-            mergedApps.values
-                .filter { it.packageName != null && it.id !in removedSet }
-                .take(4)
-                .map { it.id }
+            resolveDefaultDockIds(mergedApps.values.toList(), mergedApps, removedSet)
         } else {
             state.dockAppIds.distinct().filter { mergedApps.containsKey(it) }.take(4)
         }
@@ -315,12 +314,81 @@ class LauncherRepository(private val context: Context) {
             }
     }
 
+    private fun resolveDefaultDockIds(
+        apps: List<AppItem>,
+        appMap: MutableMap<String, AppItem>,
+        removedSet: Set<String> = emptySet()
+    ): List<String> {
+        fun findDefaultDockApp(
+            intent: Intent,
+            fallbackId: String,
+            label: String,
+            color: Long,
+            vararg pkgHints: String
+        ): String {
+            val pm = context.packageManager
+            val resolvedPkg = runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    pm.resolveActivity(intent, PackageManager.ResolveInfoFlags.of(0))?.activityInfo?.packageName
+                } else {
+                    @Suppress("DEPRECATION")
+                    pm.resolveActivity(intent, 0)?.activityInfo?.packageName
+                }
+            }.getOrNull()
+
+            val matched = apps.firstOrNull { app ->
+                val pkg = app.packageName ?: return@firstOrNull false
+                pkg == resolvedPkg || pkgHints.any { hint -> pkg.contains(hint, ignoreCase = true) }
+            }
+            if (matched != null) return matched.id
+
+            val fallback = AppItem(
+                id = fallbackId,
+                label = label,
+                packageName = resolvedPkg,
+                accentColor = color
+            )
+            appMap[fallback.id] = fallback
+            return fallback.id
+        }
+
+        val phoneId = findDefaultDockApp(
+            intent = Intent(Intent.ACTION_DIAL),
+            fallbackId = "phone",
+            label = "Điện thoại",
+            color = 0xFF34C759,
+            pkgHints = arrayOf("dialer", "telecom", "incallui")
+        )
+        val smsId = findDefaultDockApp(
+            intent = Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:")),
+            fallbackId = "sms",
+            label = "Tin nhắn",
+            color = 0xFF0A84FF,
+            pkgHints = arrayOf("messaging", "mms", "messages")
+        )
+        val contactsId = findDefaultDockApp(
+            intent = Intent(Intent.ACTION_VIEW, ContactsContract.Contacts.CONTENT_URI),
+            fallbackId = "contacts",
+            label = "Danh bạ",
+            color = 0xFFFF9500,
+            pkgHints = arrayOf("contacts")
+        )
+
+        return listOf(phoneId, smsId, contactsId)
+            .distinct()
+            .filter { it !in removedSet }
+            .take(3)
+    }
+
     private fun buildDefaultState(): LauncherState {
         val installed = queryInstalledApps()
         val apps = if (installed.isNotEmpty()) {
             installed
         } else {
             listOf(
+                AppItem("phone", "Điện thoại", accentColor = 0xFF34C759),
+                AppItem("sms", "Tin nhắn", accentColor = 0xFF0A84FF),
+                AppItem("contacts", "Danh bạ", accentColor = 0xFFFF9500),
                 AppItem("zalo", "Zalo", badge = "5", accentColor = 0xFF0068FF),
                 AppItem("momo", "MoMo", accentColor = 0xFFD82D8B),
                 AppItem("shopee", "Shopee", badge = "Sale", accentColor = 0xFFEE4D2D),
@@ -329,8 +397,6 @@ class LauncherRepository(private val context: Context) {
                 AppItem("vneid", "VNeID", accentColor = 0xFFC0392B),
                 AppItem("tiktok", "TikTok", accentColor = 0xFF1C1C1E),
                 AppItem("fpt", "FPT Play", accentColor = 0xFFFF6B00),
-                AppItem("phone", "Điện thoại", accentColor = 0xFF34C759),
-                AppItem("sms", "Tin nhắn", badge = "2", accentColor = 0xFF0A84FF),
                 AppItem("camera", "Máy ảnh", accentColor = 0xFF8E8E93),
                 AppItem("gallery", "Thư viện", accentColor = 0xFF5E5CE6),
                 AppItem("maps", "Bản đồ", accentColor = 0xFF32ADE6),
@@ -340,14 +406,14 @@ class LauncherRepository(private val context: Context) {
             )
         }
 
-        val appMap = apps.associateBy { it.id }
-        val dockIds = apps.take(4).map { it.id }
+        val appMap = apps.associateBy { it.id }.toMutableMap()
+        val dockIds = resolveDefaultDockIds(apps, appMap)
         val dockSet = dockIds.toSet()
 
         val placements = mutableListOf<PlacedItem>()
         val cols = 4
         val perPage = 12
-        apps.filter { it.id !in dockSet }.forEachIndexed { index, app ->
+        appMap.values.filter { it.id !in dockSet }.forEachIndexed { index, app ->
             val page = index / perPage
             val slot = index % perPage
             val col = slot % cols
@@ -365,7 +431,7 @@ class LauncherRepository(private val context: Context) {
             )
         }
 
-        val pageCount = maxOf(2, ((apps.size - dockIds.size - 1) / perPage) + 1)
+        val pageCount = maxOf(2, ((appMap.size - dockIds.size - 1) / perPage) + 1)
 
         return LauncherState(
             apps = appMap,
