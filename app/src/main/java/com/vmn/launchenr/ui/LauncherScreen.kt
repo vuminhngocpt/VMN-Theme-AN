@@ -725,18 +725,24 @@ fun LauncherScreen(
                 }
             }
 
-            // 5. Editable Floating Liquid Glass Dock
+            // 5. Editable Floating Dock (borderless by default)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 10.dp)
                     .onGloballyPositioned { dockBounds = it.boundsInRoot() }
-                    .clip(RoundedCornerShape(30.dp))
-                    .background(Color.White.copy(alpha = if (isLight) 0.55f else 0.16f))
-                    .border(
-                        width = if (isHoveringDock) 2.dp else 1.dp,
-                        color = if (isHoveringDock) Color(0xFFFFD479) else Color.White.copy(alpha = 0.24f),
-                        shape = RoundedCornerShape(30.dp)
+                    .then(
+                        if (isHoveringDock) {
+                            Modifier
+                                .clip(RoundedCornerShape(30.dp))
+                                .border(
+                                    width = 2.dp,
+                                    color = Color(0xFFFFD479),
+                                    shape = RoundedCornerShape(30.dp)
+                                )
+                        } else {
+                            Modifier
+                        }
                     )
                     .padding(horizontal = 12.dp, vertical = 10.dp),
                 horizontalArrangement = Arrangement.SpaceEvenly,
