@@ -453,6 +453,7 @@ class LauncherRepository(private val context: Context) {
             put("refreshMode", state.prefs.refreshMode.name)
             put("showFps", state.prefs.showFps)
             put("fullScreenMode", state.prefs.fullScreenMode)
+            put("useSystemWallpaper", state.prefs.useSystemWallpaper)
             put("wallpaperPresetId", state.prefs.wallpaperPresetId)
             put("customWallpaperUri", state.prefs.customWallpaperUri ?: "")
             put("wallpaperBlurDp", state.prefs.wallpaperBlurDp.toDouble())
@@ -507,6 +508,7 @@ class LauncherRepository(private val context: Context) {
             refreshMode = runCatching { RefreshMode.valueOf(pObj.optString("refreshMode", "AUTO")) }.getOrDefault(RefreshMode.AUTO),
             showFps = pObj.optBoolean("showFps", false),
             fullScreenMode = pObj.optBoolean("fullScreenMode", false),
+            useSystemWallpaper = pObj.optBoolean("useSystemWallpaper", true),
             wallpaperPresetId = pObj.optString("wallpaperPresetId", "obsidian"),
             customWallpaperUri = pObj.optString("customWallpaperUri", "").ifBlank { null },
             wallpaperBlurDp = pObj.optDouble("wallpaperBlurDp", 8.0).toFloat()
