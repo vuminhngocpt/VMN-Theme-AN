@@ -53,4 +53,6 @@ VMN-Launchenr/
    git remote add origin https://github.com/<tai-khoan>/VMN-Launchenr.git
    git push -u origin main
    ```
-5. GitHub Actions sẽ tự động biên dịch file `app-debug.apk` ở tab **Actions** để bạn tải về cài đặt ngay trên điện thoại Android.
+5. GitHub Actions đã tự động biên dịch file `app-debug.apk` ở tab **Actions** để bạn tải về cài đặt ngay trên điện thoại Android.
+
+6. Để cài đặt thành công bạn phải cấp quyền cho phép cài đặt ứng dụng từ bên ngoài
