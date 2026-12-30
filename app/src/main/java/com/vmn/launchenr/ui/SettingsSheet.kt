@@ -18,6 +18,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -226,56 +227,94 @@ fun SettingsSheet(
                         onCheckedChange = { onUpdatePrefs(prefs.copy(showFps = it)) }
                     )
 
-                    // Wallpaper Presets
-                    Text(
-                        text = "Hình nền Liquid Glass",
-                        color = textColor,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 15.sp
+                    // System Wallpaper Sync
+                    SettingSwitchCard(
+                        title = "Theo hình nền máy",
+                        subtitle = "Tự đồng bộ theo hình nền hệ thống (tự dùng preset nếu máy chặn)",
+                        checked = prefs.useSystemWallpaper,
+                        cardColor = cardColor,
+                        borderColor = borderColor,
+                        textColor = textColor,
+                        mutedColor = mutedColor,
+                        onCheckedChange = { onUpdatePrefs(prefs.copy(useSystemWallpaper = it)) }
                     )
-                    DEFAULT_WALLPAPER_PRESETS.chunked(3).forEach { row ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            row.forEach { preset ->
-                                val selected = prefs.wallpaperPresetId == preset.id
-                                val isPresetLight = preset.id.equals("pearl", ignoreCase = true)
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(64.dp)
-                                        .clip(RoundedCornerShape(16.dp))
-                                        .background(
-                                            Brush.verticalGradient(
-                                                listOf(Color(preset.startColor), Color(preset.endColor))
+
+                    // Wallpaper Presets
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Hình nền Liquid Glass",
+                            color = textColor,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 15.sp
+                        )
+                        if (prefs.useSystemWallpaper) {
+                            Text(
+                                text = "Đang làm fallback",
+                                color = mutedColor,
+                                fontSize = 12.sp
+                            )
+                        }
+                    }
+
+                    Column(
+                        modifier = Modifier.alpha(if (prefs.useSystemWallpaper) 0.72f else 1f),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        DEFAULT_WALLPAPER_PRESETS.chunked(3).forEach { row ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                row.forEach { preset ->
+                                    val selected = prefs.wallpaperPresetId == preset.id
+                                    val isPresetLight = preset.id.equals("pearl", ignoreCase = true)
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(64.dp)
+                                            .clip(RoundedCornerShape(16.dp))
+                                            .background(
+                                                Brush.verticalGradient(
+                                                    listOf(Color(preset.startColor), Color(preset.endColor))
+                                                )
                                             )
+                                            .border(
+                                                width = if (selected) 2.5.dp else 1.dp,
+                                                color = if (selected) accentColor else Color.White.copy(alpha = 0.25f),
+                                                shape = RoundedCornerShape(16.dp)
+                                            )
+                                            .clickable {
+                                                onUpdatePrefs(
+                                                    prefs.copy(
+                                                        wallpaperPresetId = preset.id,
+                                                        useSystemWallpaper = false
+                                                    )
+                                                )
+                                            }
+                                            .padding(horizontal = 8.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = preset.name.split(" ").first(),
+                                            color = if (isPresetLight) Color(0xFF0F172A) else Color.White,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold
                                         )
-                                        .border(
-                                            width = if (selected) 2.5.dp else 1.dp,
-                                            color = if (selected) accentColor else Color.White.copy(alpha = 0.25f),
-                                            shape = RoundedCornerShape(16.dp)
-                                        )
-                                        .clickable { onUpdatePrefs(prefs.copy(wallpaperPresetId = preset.id)) }
-                                        .padding(horizontal = 8.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = preset.name.split(" ").first(),
-                                        color = if (isPresetLight) Color(0xFF0F172A) else Color.White,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                    if (selected) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Check,
-                                            contentDescription = null,
-                                            tint = if (isPresetLight) Color(0xFF0F172A) else accentColor,
-                                            modifier = Modifier
-                                                .align(Alignment.TopEnd)
-                                                .padding(6.dp)
-                                                .size(15.dp)
-                                        )
+                                        if (selected) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Check,
+                                                contentDescription = null,
+                                                tint = if (isPresetLight) Color(0xFF0F172A) else accentColor,
+                                                modifier = Modifier
+                                                    .align(Alignment.TopEnd)
+                                                    .padding(6.dp)
+                                                    .size(15.dp)
+                                            )
+                                        }
                                     }
                                 }
                             }
