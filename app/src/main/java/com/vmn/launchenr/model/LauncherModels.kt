@@ -60,6 +60,7 @@ data class LauncherPrefs(
     val refreshMode: RefreshMode = RefreshMode.AUTO,
     val showFps: Boolean = false,
     val fullScreenMode: Boolean = false,
+    val useSystemWallpaper: Boolean = true,
     val wallpaperPresetId: String = "obsidian",
     val customWallpaperUri: String? = null,
     val wallpaperBlurDp: Float = 8f
