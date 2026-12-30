@@ -46,6 +46,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.zIndex
 import com.vmn.launchenr.data.AppIconCache
+import com.vmn.launchenr.data.SystemWallpaperProvider
 import com.vmn.launchenr.model.*
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -98,6 +99,29 @@ fun LauncherScreen(
     var showSettings by remember { mutableStateOf(false) }
     var showAddApp by remember { mutableStateOf(false) }
     var openFolderId by remember { mutableStateOf<String?>(null) }
+
+    // Lắng nghe hình nền hệ thống từ SystemWallpaperProvider
+    var systemWallpaper by remember {
+        mutableStateOf(
+            if (state.prefs.useSystemWallpaper) SystemWallpaperProvider.getCached() else null
+        )
+    }
+
+    DisposableEffect(state.prefs.useSystemWallpaper) {
+        if (!state.prefs.useSystemWallpaper) {
+            systemWallpaper = null
+            onDispose { }
+        } else {
+            val listenerId = SystemWallpaperProvider.registerListener { loaded ->
+                systemWallpaper = loaded
+            }
+            val cached = SystemWallpaperProvider.requestLoad(context)
+            if (cached != null) systemWallpaper = cached
+            onDispose {
+                SystemWallpaperProvider.unregisterListener(listenerId)
+            }
+        }
+    }
 
     var rootTopLeft by remember { mutableStateOf(Offset.Zero) }
     var canvasTopLeft by remember { mutableStateOf(Offset.Zero) }
@@ -361,36 +385,58 @@ fun LauncherScreen(
             .fillMaxSize()
             .onGloballyPositioned { rootTopLeft = it.boundsInRoot().topLeft }
     ) {
-        // 1. Borderless Liquid Glass Wallpaper + Drifting Clouds
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .then(
-                    if (state.prefs.wallpaperBlurDp > 0) Modifier.blur(state.prefs.wallpaperBlurDp.dp)
-                    else Modifier
-                )
-                .background(
-                    Brush.verticalGradient(
-                        listOf(
-                            Color(activePreset.startColor),
-                            Color(activePreset.midColor),
-                            Color(activePreset.endColor)
+        // 1. System Wallpaper (với fallback sang Liquid Glass Gradient)
+        val blurModifier = if (state.prefs.wallpaperBlurDp > 0) {
+            Modifier.blur(state.prefs.wallpaperBlurDp.dp)
+        } else Modifier
+
+        val activeSystemBmp = if (state.prefs.useSystemWallpaper) systemWallpaper else null
+        if (activeSystemBmp != null) {
+            Image(
+                bitmap = activeSystemBmp,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .then(blurModifier)
+            )
+            // Lớp phủ nhẹ giúp icon & chữ dễ đọc trên mọi hình nền
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        if (isLight) Color.White.copy(alpha = 0.14f)
+                        else Color.Black.copy(alpha = 0.18f)
+                    )
+            )
+        } else {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .then(blurModifier)
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(
+                                Color(activePreset.startColor),
+                                Color(activePreset.midColor),
+                                Color(activePreset.endColor)
+                            )
                         )
                     )
-                )
-        ) {
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val cloudColor = if (isLight) Color.White.copy(alpha = 0.25f) else Color.White.copy(alpha = 0.055f)
-                drawCircle(
-                    color = cloudColor,
-                    radius = size.minDimension * 0.45f,
-                    center = Offset(size.width * cloudDrift1, size.height * 0.22f)
-                )
-                drawCircle(
-                    color = cloudColor,
-                    radius = size.minDimension * 0.38f,
-                    center = Offset(size.width * cloudDrift2, size.height * 0.62f)
-                )
+            ) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val cloudColor = if (isLight) Color.White.copy(alpha = 0.25f) else Color.White.copy(alpha = 0.055f)
+                    drawCircle(
+                        color = cloudColor,
+                        radius = size.minDimension * 0.45f,
+                        center = Offset(size.width * cloudDrift1, size.height * 0.22f)
+                    )
+                    drawCircle(
+                        color = cloudColor,
+                        radius = size.minDimension * 0.38f,
+                        center = Offset(size.width * cloudDrift2, size.height * 0.62f)
+                    )
+                }
             }
         }
 
