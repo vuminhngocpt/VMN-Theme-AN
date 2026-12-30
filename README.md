@@ -55,4 +55,8 @@ VMN-Launchenr/
    ```
 5. GitHub Actions đã tự động biên dịch file `app-debug.apk` ở tab **Actions** để bạn tải về cài đặt ngay trên điện thoại Android.
 
-6. Để cài đặt thành công bạn phải cấp quyền cho phép cài đặt ứng dụng từ bên ngoài
+6. Để cài đặt thành công bạn phải cấp quyền cho phép cài đặt ứng dụng từ bên ngoài , có thể phải tắt Google Play Protect nếu cài đặt không thành công do bị google chặn
+
+7. Ứng dụng có an toàn không ? câu trả lời là hoàn toàn an toàn bạn có thể xem toàn bộ mã nguồn bên trên tôi không bao giờ làm điều đó 
+
+8. Tại sao ứng dụng không có trên kho ứng dụng của Google Play ? tôi chưa có điều kiện đưa lên vì lý do cần một số tiền để đưa lên tôi đang không có số tiền đó tương lai sẽ có thể tôi đưa lên khi có điều kiện , ứng dụng này hoàn toàn đủ điều kiện để đưa lên các kho ứng dụng 
